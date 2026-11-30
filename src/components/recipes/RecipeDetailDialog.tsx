@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -52,9 +52,11 @@ interface RecipeDetailDialogProps {
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   showPlanAction?: boolean;
+  onUpgrade?: () => void;
+  onImageError?: (id: string, url: string) => void;
 }
 
-const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, showPlanAction }: RecipeDetailDialogProps) => {
+const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, showPlanAction, onUpgrade, onImageError }: RecipeDetailDialogProps) => {
   const [showCookingMode, setShowCookingMode] = useState(false);
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
   const isMobile = useIsMobile();
@@ -62,12 +64,15 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
   const [generatingPhoto, setGeneratingPhoto] = useState(false);
   const [aiImage, setAiImage] = useState<string | null>(null);
 
+  const [failedImage, setFailedImage] = useState<string | null>(null);
+  useEffect(() => { setAiImage(null); setFailedImage(null); }, [recipe?.id]);
   if (!recipe) return null;
 
   const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
   const instructions = Array.isArray(recipe.instructions) ? recipe.instructions : [];
   const totalTime = (recipe.prep_time || 0) + (recipe.cook_time || 0);
-  const imageUrl = aiImage ?? recipe.image_url;
+  const imageUrl = (aiImage ?? recipe.image_url)?.trim();
+  const imageBroken = !!imageUrl && failedImage === imageUrl;
 
   const generatePhoto = async () => {
     setGeneratingPhoto(true);
@@ -77,7 +82,7 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
         // The function answers 403 with a code when the plan doesn't include photos.
         let detail: any = null;
         try { detail = await (error as any).context?.json?.(); } catch { /* not JSON */ }
-        if (detail?.code === "plan_required") { toast.info("AI recipe photos are part of paid plans."); return; }
+        if (detail?.code === "plan_required") { if (onUpgrade) { onOpenChange(false); onUpgrade(); } else toast.info("AI recipe photos are part of paid plans."); return; }
         throw new Error(detail?.error || error.message);
       }
       if (data?.error) throw new Error(data.error);
@@ -93,10 +98,11 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
 
   const body = (
     <ScrollArea className={isMobile ? "h-[85vh]" : "max-h-[90vh]"}>
-      {imageUrl && (
+      {imageUrl && !imageBroken && (
         <div className="w-full h-48 sm:h-64 overflow-hidden">
           <img
             src={imageUrl}
+            onError={() => { setFailedImage(imageUrl); onImageError?.(recipe.id, imageUrl); }}
             alt={recipe.title}
             className="w-full h-full object-cover"
           />
@@ -109,7 +115,7 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
               {recipe.title}
             </h2>
             <div className="flex items-center gap-1">
-              {!imageUrl && (
+              {(!imageUrl || imageBroken) && (
                 <Button variant="ghost" size="sm" onClick={generatePhoto} disabled={generatingPhoto} title="Generate an AI photo (paid plans)">
                   <Sparkles className="h-4 w-4 mr-1" />
                   {generatingPhoto ? "Generating…" : "Photo"}
