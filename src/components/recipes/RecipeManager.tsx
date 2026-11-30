@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { normalizeRecipeCategory, RECIPE_CATEGORIES } from "@/lib/recipe-categories";
@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Clock, Users, Trash2, Edit, ChefHat, Globe, CalendarDays, Camera, LayoutGrid, List } from "lucide-react";
+import { Plus, Search, Clock, Users, Trash2, Edit, ChefHat, Globe, CalendarDays, Camera, LayoutGrid, List, Sparkles, ImageOff } from "lucide-react";
 import PlanRecipeButton from "./PlanRecipeButton";
 import { toast } from "sonner";
 import RecipeForm from "./RecipeForm";
@@ -48,6 +48,10 @@ interface RecipeManagerProps {
 const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [failedImages, setFailedImages] = useState<Record<string, string>>({});
+  const [checkedImages, setCheckedImages] = useState<Record<string, string>>({});
+  const [imageFilter, setImageFilter] = useState<"all" | "missing" | "broken">("all");
+  const [generating, setGenerating] = useState(false);
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [sortBy, setSortBy] = useState("newest");
@@ -83,6 +87,65 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
     },
     enabled: !!user,
   });
+
+  const imageSignature = JSON.stringify(recipes.map(r => [r.id, r.image_url?.trim() || ""]));
+  useEffect(() => {
+    let cancelled = false;
+    const entries = JSON.parse(imageSignature) as [string, string][];
+    let index = 0;
+    const workers = Array.from({ length: Math.min(6, entries.length) }, async () => {
+      while (!cancelled && index < entries.length) {
+        const [id, url] = entries[index++];
+        if (!url) continue;
+        const ok = await new Promise<boolean>(resolve => {
+          const img = new Image();
+          const timer = window.setTimeout(() => { img.onload = img.onerror = null; resolve(false); }, 15000);
+          img.onload = () => { clearTimeout(timer); resolve(true); };
+          img.onerror = () => { clearTimeout(timer); resolve(false); };
+          img.src = url;
+        });
+        if (cancelled) return;
+        setCheckedImages(prev => ({ ...prev, [id]: url }));
+        setFailedImages(prev => {
+          const next = { ...prev };
+          if (ok) delete next[id]; else next[id] = url;
+          return next;
+        });
+      }
+    });
+    void Promise.all(workers);
+    return () => { cancelled = true; };
+  }, [imageSignature]);
+  const isBroken = (r: Recipe) => !!r.image_url?.trim() && failedImages[r.id] === r.image_url.trim();
+  const missing = recipes.filter(r => !r.image_url?.trim());
+  const broken = recipes.filter(isBroken);
+  const checking = recipes.some(r => !!r.image_url?.trim() && checkedImages[r.id] !== r.image_url.trim());
+  const markBroken = (id: string, url: string) => setFailedImages(prev => ({ ...prev, [id]: url }));
+  const generatePhotos = async () => {
+    if (plan === "free") { handleUpgrade(); return; }
+    const targets = [...missing, ...broken];
+    if (!targets.length || generating) return;
+    if (!window.confirm(`Generate AI photos for ${targets.length} recipes?`)) return;
+    setGenerating(true);
+    let completed = 0;
+    try {
+      for (const recipe of targets) {
+        const { data, error } = await supabase.functions.invoke("generate-recipe-image", { body: { recipe_id: recipe.id } });
+        if (error) {
+          let detail: any = null;
+          try { detail = await (error as any).context?.json?.(); } catch { /* not JSON */ }
+          if (detail?.code === "plan_required") { handleUpgrade(); break; }
+          continue;
+        }
+        if (data?.image_url && !data?.error) completed++;
+      }
+    } catch { toast.error("Photo generation interrupted"); }
+    finally {
+      await queryClient.invalidateQueries({ queryKey: ["recipes"] });
+      setGenerating(false);
+      toast.info(`Generated ${completed} of ${targets.length} photos.`);
+    }
+  };
 
   const { data: lastPlannedMap = {} } = useQuery({
     queryKey: ["recipe-last-planned", user?.id],
@@ -130,6 +193,7 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
   const isList = view === "list";
   const searchTerm = search.trim().toLowerCase();
   const filtered = recipes
+    .filter(recipe => imageFilter === "all" || (imageFilter === "missing" ? !recipe.image_url?.trim() : isBroken(recipe)))
     .map((recipe) => ({ recipe, category: normalizeRecipeCategory(recipe.category) }))
     .filter(({ recipe, category }) =>
       recipe.title.toLowerCase().includes(searchTerm) || category?.toLowerCase().includes(searchTerm)
@@ -175,6 +239,13 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
           <p className="text-sm text-muted-foreground">
             {recipes.length}{!isUnlimited ? ` / ${limit}` : ""} recipes in your collection
           </p>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {broken.length > 0 && <button type="button" className="underline" aria-pressed={imageFilter === "broken"} onClick={() => setImageFilter(imageFilter === "broken" ? "all" : "broken")}>{broken.length} broken images</button>}
+            {missing.length > 0 && <button type="button" className="underline" aria-pressed={imageFilter === "missing"} onClick={() => setImageFilter(imageFilter === "missing" ? "all" : "missing")}>{missing.length} missing images</button>}
+            {checking && <span>Checking photos…</span>}
+            {imageFilter !== "all" && <button type="button" onClick={() => setImageFilter("all")}>Show all</button>}
+          </div>
+          {(missing.length + broken.length > 0 || generating) && <Button size="sm" variant="outline" className="mt-2" disabled={generating || checking} onClick={generatePhotos}><Sparkles className="mr-2 h-4 w-4" />{generating ? "Generating photos…" : "Generate Photos"}</Button>}
         </div>
         <div className="flex gap-2 flex-wrap">
           <Button variant="outline" onClick={() => tryAddRecipe(() => setShowPhotoScan(true))} disabled={atLimit}>
@@ -251,12 +322,13 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
             <Card key={recipe.id} className={cn("group cursor-pointer overflow-hidden border-border bg-card transition-shadow hover:shadow-md", isList && "flex items-start gap-3 p-3")} onClick={() => setViewingRecipe(recipe)}>
               {(recipe.image_url || isList) && (
                 <div className={cn("overflow-hidden", isList ? "flex h-14 w-14 shrink-0 items-center justify-center rounded-md bg-muted sm:h-20 sm:w-20" : "aspect-video w-full")}>
-                  {recipe.image_url ? <img
+                  {recipe.image_url?.trim() && !isBroken(recipe) ? <img
                     src={recipe.image_url}
                     alt=""
                     className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    onError={() => markBroken(recipe.id, recipe.image_url!.trim())}
                     loading="lazy"
-                  /> : <ChefHat className="h-5 w-5 text-muted-foreground" />}
+                  /> : <ImageOff className="h-5 w-5 text-muted-foreground" />}
                 </div>
               )}
               <div className={isList ? "min-w-0 flex-1" : undefined}>
@@ -336,6 +408,8 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
         open={!!viewingRecipe}
         onOpenChange={(open) => { if (!open) setViewingRecipe(null); }}
         showPlanAction
+        onUpgrade={handleUpgrade}
+        onImageError={markBroken}
       />
     </div>
   );
