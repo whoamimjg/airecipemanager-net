@@ -34,7 +34,7 @@ Deno.serve(async (req) => {
     console.log('Scraping recipe from:', formattedUrl);
 
     // Use Firecrawl with JSON extraction to get structured recipe data
-    const response = await fetch('https://api.firecrawl.dev/v1/scrape', {
+    const response = await fetch('https://api.firecrawl.dev/v2/scrape', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -42,9 +42,9 @@ Deno.serve(async (req) => {
       },
       body: JSON.stringify({
         url: formattedUrl,
-        formats: ['markdown', 'extract'],
         onlyMainContent: true,
-        extract: {
+        formats: ['markdown', {
+          type: 'json',
           schema: {
             type: 'object',
             properties: {
@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
             },
             required: ['title', 'ingredients', 'instructions'],
           },
-        },
+        }],
       }),
     });
 
@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     }
 
     // Extract recipe from JSON extraction or fallback to markdown
-    const recipe = data.data?.extract || data.extract;
+    const recipe = data.data?.json;
 
     if (!recipe || !recipe.title) {
       // Fallback: return markdown for manual parsing
