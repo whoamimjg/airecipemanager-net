@@ -1,3 +1,6 @@
+import { STORE_CATEGORIES, canonicalCategory, aisleIcons, resolveAisle } from "@/lib/grocery-aisles";
+import { useCategories, foodKey } from "./useAisles";
+import GroceryLists from "./GroceryLists";
 import { useState, useMemo, useEffect } from "react";
 import { addDays, format, startOfDay } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -52,51 +55,6 @@ interface GroceryItem {
  */
 const CHECK_TTL_DAYS = 7;
 
-const STORE_CATEGORIES = [
-  "Produce", "Meats", "Dairy", "Beverages", "Cereal", "Dry Goods", "Canned Goods", "Bread", "Frozen", "Snacks", "Condiments & Spices", "Other"
-];
-
-/**
- * The iOS/Android apps and the inventory/receipt features use their own aisle
- * names ("Meat & Seafood", "Grains & Pasta", …). A manual item added on a phone
- * arrives here with one of those, and the list used to count it but never draw
- * it — "11 items" in the header, 10 on screen. Map the known aliases onto our
- * aisles; anything still unknown is shown under its own heading, never dropped.
- */
-const CATEGORY_ALIASES: Record<string, string> = {
-  "meat & seafood": "Meats",
-  "meat": "Meats",
-  "meats": "Meats",
-  "seafood": "Meats",
-  "poultry": "Meats",
-  "deli": "Meats",
-  "grains & pasta": "Dry Goods",
-  "grains": "Dry Goods",
-  "pasta": "Dry Goods",
-  "rice": "Dry Goods",
-  "baking": "Dry Goods",
-  "spices & seasonings": "Condiments & Spices",
-  "spices": "Condiments & Spices",
-  "condiments": "Condiments & Spices",
-  "oils & vinegars": "Condiments & Spices",
-  "bakery": "Bread",
-  "fruits": "Produce",
-  "vegetables": "Produce",
-  "fruits & vegetables": "Produce",
-  "drinks": "Beverages",
-  "frozen foods": "Frozen",
-  "household": "Other",
-  "misc": "Other",
-  "uncategorized": "Other",
-};
-
-const canonicalCategory = (raw: string | null | undefined): string => {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) return "Other";
-  if (STORE_CATEGORIES.includes(trimmed)) return trimmed;
-  return CATEGORY_ALIASES[trimmed.toLowerCase()] ?? trimmed;
-};
-
 /** Known aisles in store order, then any other heading alphabetically, then Other. */
 const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryItem[]][] => {
   const ordered: [string, GroceryItem[]][] = [];
@@ -116,7 +74,7 @@ const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryIte
 };
 
 
-const GroceryList = () => {
+const MainList = () => {
   const { user } = useAuth();
   const today = startOfDay(new Date());
 
@@ -150,7 +108,7 @@ const GroceryList = () => {
 
   // Load persisted overrides so edits survive refresh / re-login
   useQuery({
-    queryKey: ["grocery-overrides", user?.id],
+    queryKey: ["grocery-overrides", user?.id], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_overrides")
@@ -174,7 +132,7 @@ const GroceryList = () => {
   const [newItemName, setNewItemName] = useState("");
   const [newItemQuantity, setNewItemQuantity] = useState("");
   const [newItemUnit, setNewItemUnit] = useState("");
-  const [newItemCategory, setNewItemCategory] = useState("Other");
+  const [newItemCategory, setNewItemCategory] = useState("auto");
 
   // How far ahead to shop for. "All upcoming" is the default because it is what
   // the list has always done — narrowing it silently would make a planned meal
@@ -271,41 +229,6 @@ const GroceryList = () => {
   // onto the buy list — destructive, and wrong now that inventory is advisory.
   // It is handled in the UI by `wantAnyway`, which touches no data.
 
-  // Pantry-level food names for AI categorization. Sending cleaned names rather
-  // than raw lines keeps the returned keys aligned with the grocery list's own
-  // dedup keys, and collapses the cache across differing quantities.
-  const rawIngredients = useMemo(() => {
-    const names = new Set<string>();
-    mealPlans.forEach(mp => {
-      const recipe = mp.recipe;
-      if (!recipe?.ingredients || !Array.isArray(recipe.ingredients)) return;
-      recipe.ingredients.forEach((ing: any) => {
-        const raw = (typeof ing === "string" ? ing : ing.name || "").trim();
-        const cleaned = cleanIngredientName(raw);
-        if (cleaned) names.add(cleaned);
-      });
-    });
-    return Array.from(names);
-  }, [mealPlans]);
-
-  // AI-powered categorization
-  const { data: aiCategories = {} } = useQuery({
-    queryKey: ["ingredient-categories", rawIngredients.sort().join(",")],
-    queryFn: async () => {
-      if (rawIngredients.length === 0) return {};
-      const { data, error } = await supabase.functions.invoke("categorize-ingredients", {
-        body: { ingredients: rawIngredients },
-      });
-      if (error) {
-        console.error("AI categorization failed, using fallback:", error);
-        return {};
-      }
-      return (data?.categories || {}) as Record<string, string>;
-    },
-    enabled: rawIngredients.length > 0,
-    staleTime: 1000 * 60 * 30, // Cache for 30 minutes
-  });
-
   // Build grocery list.
   //
   // Entries are keyed on the *cleaned* food name, not the raw ingredient line,
@@ -361,17 +284,6 @@ const GroceryList = () => {
           : measured.map(([u, n]) => `${formatAmount(n)}${u ? ` ${u}` : ""}`).join(" + ");
       const unitText = measured.length === 1 ? measured[0][0] : "";
 
-      let category = aiCategories[entry.key] || "";
-      if (!category) {
-        for (const [aiName, aiCat] of Object.entries(aiCategories)) {
-          if (entry.key.includes(aiName) || aiName.includes(entry.key)) {
-            category = aiCat;
-            break;
-          }
-        }
-      }
-      if (!category) category = "Other";
-
       // Keep the prep wording the recipe used, without letting it into the name.
       const notes = Array.from(
         new Set(mine.map(c => ingredientNote(c.raw)).filter(Boolean))
@@ -388,16 +300,16 @@ const GroceryList = () => {
         note: notes.join("; "),
         quantity: measured.length > 0 ? quantityText : "",
         unit: unitText,
-        category,
+        category: "Other",
         recipes: Array.from(new Set(mine.map(c => c.recipeTitle))),
         inInventory: entry.inInventory,
       };
     });
-  }, [mealPlans, inventory, aiCategories]);
+  }, [mealPlans, inventory]);
 
   // Fetch manually added grocery items from database
   const { data: dbManualItems = [] } = useQuery({
-    queryKey: ["manual-grocery-items"],
+    queryKey: ["manual-grocery-items", user?.id], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_items")
@@ -418,7 +330,7 @@ const GroceryList = () => {
   });
 
   const { data: dbCheckedManualItems = [] } = useQuery({
-    queryKey: ["checked-grocery-items"],
+    queryKey: ["checked-grocery-items", user?.id], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_items")
@@ -459,6 +371,7 @@ const GroceryList = () => {
         return next;
       });
     },
+    onError: () => toast({ title: "Could not update groceries", variant: "destructive" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["manual-grocery-items"] });
       queryClient.invalidateQueries({ queryKey: ["grocery-deleted-keys"] });
@@ -552,9 +465,10 @@ const GroceryList = () => {
       const { error } = await supabase
         .from("grocery_items")
         .update({ is_checked: checked })
-        .ilike("name", name);
+        .in("id", (checked ? dbManualItems : dbCheckedManualItems).filter(row => foodKey(row.name) === name).map(row => row.dbId));
       if (error) throw error;
     },
+    onError: () => toast({ title: "Could not update groceries", variant: "destructive" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["manual-grocery-items"] });
       queryClient.invalidateQueries({ queryKey: ["checked-grocery-items"] });
@@ -606,7 +520,7 @@ const GroceryList = () => {
 
   // Combine recipe-derived items with manually added items, excluding anything the user deleted
   const allGroceryItems = useMemo(() => {
-    const combined = [...groceryItems].filter(i => !isDeleted(i.key, i.plannedAt));
+    const combined = groceryItems.filter(i => !isDeleted(i.key, i.plannedAt)).map(i => ({ ...i, recipes: [...i.recipes] }));
     dbManualItems
       // A hand-added row is never hidden by a stored removal: removing one deletes
       // the row itself, so a surviving manual row is one the user wants. Applying
@@ -617,6 +531,7 @@ const GroceryList = () => {
         const key = cleanIngredientName(manual.name) || normalizeKey(manual.name);
         const existing = combined.find(i => i.key === key);
         if (existing) {
+          if (manual.category !== "Other") existing.category = manual.category;
           const mNum = parseFloat(manual.quantity);
           const eNum = parseFloat(existing.quantity);
           if (!isNaN(mNum) && mNum > 0) {
@@ -646,13 +561,13 @@ const GroceryList = () => {
       name,
       quantity: newItemQuantity || "1",
       unit: newItemUnit,
-      category: newItemCategory,
+      category: newItemCategory === "auto" ? "Other" : newItemCategory,
     });
     haptics.light();
     setNewItemName("");
     setNewItemQuantity("");
     setNewItemUnit("");
-    setNewItemCategory("Other");
+    setNewItemCategory("auto");
     setShowAddForm(false);
   };
 
@@ -717,7 +632,7 @@ const GroceryList = () => {
     softDeleteItem.mutate(item);
     setCheckedItems(prev => {
       const next = new Set(prev);
-      next.delete(item.name.toLowerCase());
+      next.delete(item.key);
       return next;
     });
   };
@@ -725,7 +640,7 @@ const GroceryList = () => {
 
   const applyOverrides = (items: GroceryItem[]) =>
     items.map(item => {
-      const o = itemOverrides[item.name.toLowerCase()];
+      const o = itemOverrides[item.key] ?? itemOverrides[item.name.toLowerCase()];
       if (!o) return item;
       return {
         ...item,
@@ -759,10 +674,13 @@ const GroceryList = () => {
   };
 
   // Apply overrides then group by store category in aisle order
-  const adjustedItems = useMemo(() => applyOverrides(allGroceryItems), [allGroceryItems, itemOverrides]);
+  const aisles = useCategories(allGroceryItems);
+  const adjustedItems = useMemo(() => applyOverrides(allGroceryItems.map(item => ({
+    ...item, category: resolveAisle(item.name, item.category, aisles[item.key]?.aisle),
+  }))), [allGroceryItems, itemOverrides, aisles]);
 
   const groupedItems = useMemo(() => {
-    const groups: Record<string, GroceryItem[]> = {};
+    const groups: Record<string, GroceryItem[]> = Object.create(null);
     adjustedItems.forEach(item => {
       const cat = canonicalCategory(item.category);
       if (!groups[cat]) groups[cat] = [];
@@ -772,14 +690,12 @@ const GroceryList = () => {
   }, [adjustedItems]);
 
   const toggleCheck = (name: string) => {
-    const isManualOnly = dbManualItems.some(i => i.name.toLowerCase() === name) &&
-      !groceryItems.some(i => i.name.toLowerCase() === name);
-    if (isManualOnly) {
-      checkManualItemMutation.mutate({ name, checked: true });
-    }
-    const isCheckedManual = dbCheckedManualItems.some(i => i.name.toLowerCase() === name);
-    if (isCheckedManual) {
-      checkManualItemMutation.mutate({ name, checked: false });
+    const hasManual = dbManualItems.some(i => foodKey(i.name) === name);
+    const hasCheckedManual = dbCheckedManualItems.some(i => foodKey(i.name) === name);
+    const fromPlan = groceryItems.some(i => i.key === name);
+    if (!fromPlan && (hasManual || hasCheckedManual)) {
+      checkManualItemMutation.mutate({ name, checked: hasManual });
+      return;
     }
     // Decide from what the user SEES, not from raw Set membership. A key can sit in
     // the Set while the row renders unticked (a stored tick older than the plan that
@@ -794,7 +710,10 @@ const GroceryList = () => {
       return next;
     });
     // Persist for recipe-derived items so checks survive logout / refresh
-    if (!isManualOnly && !isCheckedManual) {
+    if (willBeChecked ? hasManual : hasCheckedManual) {
+      checkManualItemMutation.mutate({ name, checked: willBeChecked });
+    }
+    if (fromPlan) {
       void persistCheckKey(name, willBeChecked).then(() => {
         queryClient.invalidateQueries({ queryKey: ["grocery-checked-keys"] });
       });
@@ -832,7 +751,7 @@ const GroceryList = () => {
   const needToBuy = adjustedItems.filter(i => (!i.inInventory || wanted(i)) && !isChecked(i));
   const alreadyHave = adjustedItems.filter(i => i.inInventory && !wanted(i));
   const allCheckedItems = [
-    ...adjustedItems.filter(i => !i.inInventory && isChecked(i)),
+    ...adjustedItems.filter(i => (!i.inInventory || wanted(i)) && isChecked(i)),
     ...dbCheckedManualItems
       .filter(mi => !sessionHidden.has(cleanIngredientName(mi.name) || normalizeKey(mi.name)))
       .filter(mi => {
@@ -875,7 +794,7 @@ const GroceryList = () => {
   // Mirror the on-screen grouping: known store categories in aisle order, then any
   // extra categories (alphabetical), then a final "Other" bucket for unknowns.
   const buildShareGroups = () => {
-    const groups: Record<string, GroceryItem[]> = {};
+    const groups: Record<string, GroceryItem[]> = Object.create(null);
     needToBuy.forEach(item => {
       const cat = canonicalCategory(item.category);
       if (!groups[cat]) groups[cat] = [];
@@ -1053,7 +972,7 @@ const GroceryList = () => {
       : `${format(rangeStart, "MMM d")} onward`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 rounded-2xl bg-slate-100 dark:bg-muted p-3 sm:p-5">
       <ShopMyListDialog
         open={shopOpen}
         onOpenChange={setShopOpen}
@@ -1067,9 +986,9 @@ const GroceryList = () => {
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-2xl font-bold font-serif text-foreground">Grocery List</h2>
+            <h2 className="text-2xl font-bold text-foreground">Grocery List</h2>
             <p className="text-sm text-muted-foreground mt-1">
-              Auto-generated from your meal plan. Add extra items manually too.
+              {totalToBuy} to buy · From your meal plan and added items
             </p>
             <div className="flex items-center gap-2 mt-3">
               <Select value={rangeId} onValueChange={setRange}>
@@ -1121,34 +1040,22 @@ const GroceryList = () => {
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             {/* Store price selector */}
-            <div className="flex items-center gap-1 mr-1 flex-wrap">
-              {STORES.map(s => {
-                const isActive = activeStore === s.id;
-                const isLoading = loadingStore === s.id;
-                return (
-                  <Button
-                    key={s.id}
-                    size="sm"
-                    variant={isActive ? "default" : "outline"}
-                    onClick={() => fetchPricesForStore(s.id)}
-                    disabled={isLoading || needToBuy.length === 0}
-                    title={`Show ${s.label} prices`}
-                  >
-                    {isLoading ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <DollarSign className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    {s.label}
-                  </Button>
-                );
-              })}
-              {activeStore && (
-                <Button size="sm" variant="ghost" onClick={() => setActiveStore(null)} title="Hide prices">
-                  <X className="h-3.5 w-3.5" />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant={activeStore ? "default" : "outline"} disabled={!!loadingStore || (!activeStore && !needToBuy.length)}>
+                  {loadingStore ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <DollarSign className="mr-1 h-4 w-4" />}
+                  {STORES.find(store => store.id === activeStore)?.label ?? "Store prices"}
                 </Button>
-              )}
-            </div>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {STORES.map(store => (
+                  <DropdownMenuItem key={store.id} disabled={!needToBuy.length} onSelect={() => { void fetchPricesForStore(store.id); }}>
+                    {store.label}
+                  </DropdownMenuItem>
+                ))}
+                {activeStore && <DropdownMenuItem onSelect={() => setActiveStore(null)}>Hide prices</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {(sessionHidden.size > 0 || wantAnyway.size > 0 || removedItems.length > 0) && (
               <Button
                 onClick={resetList}
@@ -1219,7 +1126,7 @@ const GroceryList = () => {
                 placeholder="Item name *"
                 value={newItemName}
                 onChange={(e) => setNewItemName(e.target.value)}
-                className="flex-1"
+                className="flex-1 min-w-36"
                 onKeyDown={(e) => e.key === "Enter" && addManualItem()}
               />
               <Input
@@ -1239,6 +1146,7 @@ const GroceryList = () => {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="auto">Auto-detect</SelectItem>
                   {STORE_CATEGORIES.map(cat => (
                     <SelectItem key={cat} value={cat}>{cat}</SelectItem>
                   ))}
@@ -1291,7 +1199,7 @@ const GroceryList = () => {
       </div>
 
       {/* Only truly empty when nothing is removed either — removed items must stay reachable. */}
-      {allGroceryItems.length === 0 && removedItems.length === 0 ? (
+      {allGroceryItems.length === 0 && removedItems.length === 0 && checkedCount === 0 ? (
         <Card className="border-border">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <ShoppingCart className="h-12 w-12 text-muted-foreground/30 mb-4" />
@@ -1308,18 +1216,18 @@ const GroceryList = () => {
             {groupedItems.map(([category, items]) => {
               // Ticks are stored by canonical key ("chive"), not display name ("Chives"): filter by
               // the same isChecked() the checked section uses, or plural items never leave To buy.
-              const toBuyItems = items.filter(i => !i.inInventory && !isChecked(i));
+              const toBuyItems = items.filter(i => (!i.inInventory || wanted(i)) && !isChecked(i));
               if (toBuyItems.length === 0) return null;
 
               return (
-                <Card key={category} className="border-border">
-                  <CardHeader className="py-3 px-4">
+                <Card key={category} className="rounded-2xl border-border shadow-sm">
+                  <CardHeader className="pt-3 pb-1 px-4">
                     <CardTitle className="text-sm font-semibold text-foreground flex items-center justify-between">
-                      {category}
+                      <span className="text-primary uppercase tracking-wider text-xs">{aisleIcons[category] ?? "🛒"} {category}</span>
                       <Badge variant="secondary" className="text-xs">{toBuyItems.length}</Badge>
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="px-4 pb-4 space-y-1">
+                  <CardContent className="px-4 pb-2 divide-y">
                     {toBuyItems.map(item => {
                       const key = item.key;
                       const isEditing = editingItem === key;
@@ -1327,24 +1235,26 @@ const GroceryList = () => {
                         <div
                           key={key}
                           className={cn(
-                            "flex items-center gap-3 p-2.5 rounded-lg border border-border transition-colors",
+                            "flex items-center gap-3 py-3 px-1 transition-colors",
                             !isEditing && "cursor-pointer hover:bg-muted/50"
                           )}
                           onClick={() => !isEditing && toggleCheck(key)}
                         >
                           <Checkbox
+                            aria-label={`Check ${item.name}`}
                             checked={false}
                             onCheckedChange={() => toggleCheck(key)}
                             onClick={e => e.stopPropagation()}
-                            className="flex-shrink-0"
+                            className="shrink-0 rounded-full size-5"
                           />
+                          {!isEditing && <span aria-hidden className="text-xl">{aisles[key]?.icon || aisleIcons[category] || "🛒"}</span>}
                           <div className="flex-1 min-w-0">
                             {isEditing ? (
                               <div className="flex flex-col gap-2" onClick={e => e.stopPropagation()}>
                                 <div className="flex items-center gap-2">
                                   <span className="text-sm font-medium text-foreground">{item.name}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <Input
                                     className="h-7 w-20 text-xs"
                                     placeholder="Qty"
@@ -1410,9 +1320,11 @@ const GroceryList = () => {
                                     {item.note}
                                   </p>
                                 )}
-                                <p className="text-xs text-muted-foreground truncate">
-                                  Used in: {item.recipes.join(", ")}
-                                </p>
+                                {item.recipes.some(title => title !== "Manual") && (
+                                  <p className="text-xs text-muted-foreground truncate">
+                                    Used in {item.recipes.filter(title => title !== "Manual").join(", ")}
+                                  </p>
+                                )}
                               </>
                             )}
 
@@ -1527,6 +1439,7 @@ const GroceryList = () => {
                               onClick={() => toggleCheck(key)}
                             >
                               <Checkbox
+                                aria-label={`Uncheck ${item.name}`}
                                 checked={true}
                                 onCheckedChange={() => toggleCheck(key)}
                                 onClick={e => e.stopPropagation()}
@@ -1610,4 +1523,7 @@ const GroceryList = () => {
   );
 };
 
-export default GroceryList;
+export default function GroceryList() {
+  const { user } = useAuth();
+  return user ? <GroceryLists key={user.id} userId={user.id}><MainList /></GroceryLists> : null;
+}

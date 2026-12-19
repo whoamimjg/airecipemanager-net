@@ -285,6 +285,90 @@ export type Database = {
         }
         Relationships: []
       }
+      grocery_lists: {
+        Row: {
+          id: string
+          user_id: string
+          created_at: string
+          name: string
+          position: number
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          created_at?: string
+          name: string
+          position?: number
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          created_at?: string
+          name?: string
+          position?: number
+        }
+        Relationships: []
+      }
+      grocery_list_items: {
+        Row: {
+          id: string
+          user_id: string
+          created_at: string
+          name: string
+          list_id: string
+          quantity: string | null
+          unit: string | null
+          category: string | null
+          notes: string | null
+          price: number | null
+          is_checked: boolean
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          created_at?: string
+          name: string
+          list_id: string
+          quantity?: string | null
+          unit?: string | null
+          category?: string | null
+          notes?: string | null
+          price?: number | null
+          is_checked?: boolean
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          created_at?: string
+          name?: string
+          list_id?: string
+          quantity?: string | null
+          unit?: string | null
+          category?: string | null
+          notes?: string | null
+          price?: number | null
+          is_checked?: boolean
+        }
+        Relationships: []
+      }
+      ingredient_aisles: {
+        Row: {
+          item_key: string
+          aisle: string
+          icon: string | null
+        }
+        Insert: {
+          item_key: string
+          aisle: string
+          icon?: string | null
+        }
+        Update: {
+          item_key?: string
+          aisle?: string
+          icon?: string | null
+        }
+        Relationships: []
+      }
       grocery_items: {
         Row: {
           category: string
