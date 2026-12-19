@@ -36,19 +36,17 @@ async function setup(page: Page, fail = false) {
   return { calls, saved };
 }
 
-test('paste video, extract, review, edit and save through existing form', async ({ page }) => {
-  const state = await setup(page);
-  await page.getByPlaceholder('https://www.allrecipes.com/recipe/...').fill(draft.source_url);
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Extracting...' })).toBeDisabled();
-  await expect(page.getByPlaceholder('Recipe name')).toBeVisible();
-  expect(state.calls).toEqual(['extract-video-recipe']); expect(state.saved).toHaveLength(0);
-  await page.getByPlaceholder('Recipe name').fill('Reviewed garlic pasta');
-  await page.getByRole('button', { name: 'Save Recipe', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'My Recipes', exact: true })).toBeVisible();
-  expect(state.saved).toHaveLength(1);
-  expect(state.saved[0]).toMatchObject({ title: 'Reviewed garlic pasta', source_url: draft.source_url, prep_time: 0, user_id: user.id, ingredients: [{ name: 'garlic', quantity: '3', unit: 'each', notes: 'minced' }] });
-});
+for (const link of [draft.source_url, 'https://www.instagram.com/share/example']) {
+  test('rejects unsupported link without a request: ' + link, async ({ page }) => {
+    const state = await setup(page);
+    await expect(page.getByText(/TikTok|Instagram|ClipParse/i)).toHaveCount(0);
+    await page.getByPlaceholder('https://www.allrecipes.com/recipe/...').fill(link);
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(page.getByText('Please paste a link to a written recipe on a recipe website.').first()).toBeVisible();
+    expect(state.calls).toHaveLength(0);
+    expect(state.saved).toHaveLength(0);
+  });
+}
 
 test('ordinary website import still uses scrape-recipe', async ({ page }) => {
   const state = await setup(page);
@@ -56,12 +54,4 @@ test('ordinary website import still uses scrape-recipe', async ({ page }) => {
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   await expect(page.getByPlaceholder('Recipe name')).toBeVisible();
   expect(state.calls).toEqual(['scrape-recipe']); expect(state.saved).toHaveLength(0);
-});
-
-test('shows actionable extraction error without saving', async ({ page }) => {
-  const state = await setup(page, true);
-  await page.getByPlaceholder('https://www.allrecipes.com/recipe/...').fill(draft.source_url);
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(page.getByText('You have reached today’s video import limit. Try again tomorrow.', { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeEnabled(); expect(state.saved).toHaveLength(0);
 });

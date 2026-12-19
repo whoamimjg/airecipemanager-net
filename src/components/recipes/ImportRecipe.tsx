@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowLeft, Globe, Loader2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import RecipeForm from "./RecipeForm";
-import { importVideoRecipe, isVideoRecipeUrl } from "@/lib/video-import";
+import { isVideoRecipeUrl } from "@/lib/video-import";
 import { normalizeRecipeCategory } from "@/lib/recipe-categories";
 
 interface ImportRecipeProps {
@@ -20,7 +20,7 @@ const ImportRecipe = ({ onClose }: ImportRecipeProps) => {
 
   const scrapeMutation = useMutation({
     mutationFn: async (recipeUrl: string) => {
-      if (isVideoRecipeUrl(recipeUrl)) return { success: true, recipe: await importVideoRecipe(recipeUrl) };
+      if (isVideoRecipeUrl(recipeUrl)) throw new Error("Please paste a link to a written recipe on a recipe website.");
       const { data, error } = await supabase.functions.invoke("scrape-recipe", {
         body: { url: recipeUrl },
       });
@@ -82,14 +82,8 @@ const ImportRecipe = ({ onClose }: ImportRecipeProps) => {
       </CardHeader>
       <CardContent className="space-y-6">
         <p className="text-sm text-muted-foreground">
-          Paste a recipe website URL, TikTok video link, or Instagram reel link. Review and edit the extracted recipe before saving.
+          Paste a link to a written recipe. You can review and edit it before saving.
         </p>
-
-        {isVideoRecipeUrl(url) && (
-          <p className="text-sm text-muted-foreground">
-            Import sends this public post link to ClipParse to extract its recipe. Video import usage limits apply.
-          </p>
-        )}
 
         <form onSubmit={handleScrape} className="flex gap-3">
           <div className="relative flex-1">
@@ -123,7 +117,6 @@ const ImportRecipe = ({ onClose }: ImportRecipeProps) => {
           <div className="flex flex-col items-center py-12 text-center">
             <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
             <p className="text-sm text-muted-foreground">Extracting your recipe...</p>
-            <p className="text-xs text-muted-foreground mt-1">Video imports can take up to 90 seconds. Please keep this screen open.</p>
           </div>
         )}
 
@@ -142,8 +135,8 @@ const ImportRecipe = ({ onClose }: ImportRecipeProps) => {
         <div className="rounded-lg border border-border bg-muted/30 p-4">
           <h4 className="text-sm font-medium text-foreground mb-2">Supported Sites</h4>
           <p className="text-xs text-muted-foreground">
-            Supports public TikTok and Instagram posts, plus recipe websites including AllRecipes, Food Network, Simply Recipes,
-            Epicurious, Bon Appétit, Tasty, and many more.
+            Recipe websites include Allrecipes, Food Network, Simply Recipes,
+            Epicurious, Bon Appétit, and Tasty.
           </p>
         </div>
       </CardContent>
