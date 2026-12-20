@@ -6,7 +6,7 @@ import { formatPostDate, type BlogCard } from "@/lib/blog";
 /** Header and footer shared by the blog and recipe pages. */
 export const BlogChrome = ({ children, width = "max-w-4xl" }: { children: ReactNode; width?: string }) => (
   <div className="min-h-screen bg-background">
-    <header className="border-b border-border">
+    <header className="print:hidden border-b border-border">
       <div className={`mx-auto flex ${width} items-center justify-between gap-4 px-4 py-4`}>
         <Link to="/" className="flex items-center gap-2 font-bold text-foreground">
           <ChefHat className="h-5 w-5 text-primary" /> AI Recipe Manager
@@ -19,7 +19,7 @@ export const BlogChrome = ({ children, width = "max-w-4xl" }: { children: ReactN
       </div>
     </header>
     {children}
-    <footer className="border-t border-border">
+    <footer className="print:hidden border-t border-border">
       <div className={`mx-auto ${width} px-4 py-6 text-xs text-muted-foreground`}>
         AI Recipe Manager, by AI Manager LLC · <Link to="/privacy" className="hover:underline">Privacy</Link> · <Link to="/terms" className="hover:underline">Terms</Link> · <span className="ml-1 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-medium text-foreground"><Lock className="h-3 w-3 text-primary" aria-hidden="true" /> Secured with HTTPS</span>
       </div>

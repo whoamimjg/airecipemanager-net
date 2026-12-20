@@ -1,3 +1,4 @@
+import AddToBlog from "./AddToBlog";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -368,6 +369,7 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
                   )}
                 </CardHeader>
                 <CardContent className={isList ? "p-0" : undefined}>
+                  <AddToBlog id={recipe.id} />
                   {!isList && recipe.description && (
                     <p className="text-sm text-muted-foreground line-clamp-2 mb-3">{recipe.description}</p>
                   )}

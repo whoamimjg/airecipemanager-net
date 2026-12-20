@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ReviewQueue } from "@/components/blog/RecipeReviews";
+import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +30,8 @@ type Draft = {
   tags: string;
   ingredients: string;
   instructions: string;
+  cooking_notes: string;
+  nutrition_text: string;
   status: "draft" | "published";
   published_at: string | null;
 };
@@ -35,11 +39,12 @@ type Draft = {
 const slugify = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 const blankDraft = (): Draft => ({
-  title: "", slug: "", description: "", category: "Dinner", prep_time: "", cook_time: "", servings: "",
+  cooking_notes:"", nutrition_text:"", title: "", slug: "", description: "", category: "Dinner", prep_time: "", cook_time: "", servings: "",
   image_url: "", tags: "", ingredients: "", instructions: "", status: "draft", published_at: null,
 });
 
 const toDraft = (r: PublicRecipe & { status: string; updated_at?: string }): Draft => ({
+  cooking_notes:r.cooking_notes ?? "", nutrition_text:r.nutrition_text ?? "",
   id: r.id,
   title: r.title,
   slug: r.slug,
@@ -68,12 +73,23 @@ const AdminRecipes = () => {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("public_recipes")
-        .select("id, slug, title, status, category, published_at, updated_at, tags, ingredients, instructions, description, prep_time, cook_time, servings, image_url")
+        .select("id, slug, title, status, category, published_at, updated_at, tags, ingredients, instructions, description, prep_time, cook_time, servings, image_url, cooking_notes, nutrition_text")
         .order("updated_at", { ascending: false });
       if (error) throw error;
       return data as unknown as (PublicRecipe & { status: string; updated_at: string })[];
     },
   });
+
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const target = params.get("edit");
+    if (!target || !rows) return;
+    const row = rows.find(r => r.id === target);
+    if (!row) return;
+    setDraft(toDraft(row));
+    setSlugTouched(true);
+    setParams({}, {replace:true});
+  }, [rows, params, setParams]);
 
   const save = useMutation({
     mutationFn: async (d: Draft) => {
@@ -92,6 +108,8 @@ const AdminRecipes = () => {
         tags: d.tags.split(",").map((t) => t.trim()).filter(Boolean),
         ingredients: linesToIngredients(d.ingredients) as never,
         instructions: linesToInstructions(d.instructions) as never,
+        cooking_notes: d.cooking_notes.trim() || null,
+        nutrition_text: d.nutrition_text.trim() || null,
         status: d.status,
         published_at: d.status === "published" ? d.published_at ?? new Date().toISOString() : null,
       };
@@ -106,7 +124,7 @@ const AdminRecipes = () => {
     onSuccess: () => {
       toast.success("Saved");
       setDraft(null);
-      queryClient.invalidateQueries({ queryKey: ["admin-public-recipes"] });
+      for (const key of ["admin-public-recipes","public-recipes","public-recipe"]) queryClient.invalidateQueries({queryKey:[key]});
     },
     onError: (e: { message?: string }) => toast.error(e.message || "Couldn't save"),
   });
@@ -118,7 +136,7 @@ const AdminRecipes = () => {
     },
     onSuccess: () => {
       toast.success("Deleted");
-      queryClient.invalidateQueries({ queryKey: ["admin-public-recipes"] });
+      for (const key of ["admin-public-recipes","public-recipes","public-recipe"]) queryClient.invalidateQueries({queryKey:[key]});
     },
     onError: (e: { message?: string }) => toast.error(e.message || "Couldn't delete"),
   });
@@ -178,6 +196,11 @@ const AdminRecipes = () => {
                 <Textarea id="r-ins" rows={12} value={draft.instructions} onChange={(e) => set({ instructions: e.target.value })} placeholder={"Heat the oil over medium heat.\n## Assemble\nStir in the flour."} className="font-mono text-sm" />
               </div>
             </div>
+            <Label htmlFor="cooking">Cooking notes for readers</Label>
+            <Textarea id="cooking" value={draft.cooking_notes} onChange={e=>set({cooking_notes:e.target.value})}/>
+            <Label htmlFor="nutrition">Nutrition per serving</Label>
+            <Input id="nutrition" value={draft.nutrition_text} onChange={e=>set({nutrition_text:e.target.value})}/>
+            <p className="text-sm text-muted-foreground">Review the photo, ingredients and instructions before publishing. Changes here only affect the blog copy.</p>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <div className="flex items-center gap-2">
                 <Label htmlFor="r-status">Status</Label>
@@ -186,7 +209,7 @@ const AdminRecipes = () => {
                   <option value="published">Published</option>
                 </select>
               </div>
-              <Button onClick={() => save.mutate(draft)} disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</Button>
+              <Button onClick={() => save.mutate(draft)} disabled={save.isPending}>{save.isPending ? "Saving…" : draft.status === "published" ? "Publish to Blog" : "Save draft"}</Button>
             </div>
           </CardContent>
         </Card>
@@ -196,10 +219,11 @@ const AdminRecipes = () => {
 
   return (
     <div className="space-y-4">
+      <ReviewQueue recipes={rows ?? []}/>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Recipes</h1>
-          <p className="text-sm text-muted-foreground">Published recipes appear at /recipes. Visitors can add them to their own recipes.</p>
+          <p className="text-sm text-muted-foreground">Published recipes appear on the blog and the recipes page. Visitors can add them to their own recipes.</p>
         </div>
         <Button onClick={() => { setSlugTouched(false); setDraft(blankDraft()); }}>
           <Plus className="mr-2 h-4 w-4" /> New recipe

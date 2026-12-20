@@ -806,8 +806,16 @@ export type Database = {
         }
         Relationships: []
       }
+      recipe_blog_reviews: {
+        Row: { id:string; recipe_id:string; rating:number; comment:string; approved:boolean }
+        Insert: { recipe_id:string; rating:number; comment:string }
+        Update: { approved:boolean }
+        Relationships: []
+      }
       public_recipes: {
         Row: {
+          cooking_notes: string | null
+          nutrition_text: string | null
           category: string | null
           cook_time: number | null
           created_at: string
@@ -826,6 +834,8 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          cooking_notes?: string | null
+          nutrition_text?: string | null
           category?: string | null
           cook_time?: number | null
           created_at?: string
@@ -844,6 +854,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          cooking_notes?: string | null
+          nutrition_text?: string | null
           category?: string | null
           cook_time?: number | null
           created_at?: string
@@ -1164,6 +1176,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_blog_draft: { Args: { source_id: string }; Returns: string }
       enqueue_admin_notification: {
         Args: {
           p_body: string

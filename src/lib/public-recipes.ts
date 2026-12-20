@@ -19,6 +19,8 @@ export interface PublicRecipe {
   instructions: InstructionStep[];
   tags: string[];
   published_at: string | null;
+  cooking_notes?: string | null;
+  nutrition_text?: string | null;
 }
 
 export const PUBLIC_RECIPE_LIST_COLUMNS = "id, slug, title, description, category, prep_time, cook_time, servings, image_url, tags, published_at";

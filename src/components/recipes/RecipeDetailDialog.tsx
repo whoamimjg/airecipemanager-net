@@ -1,3 +1,4 @@
+import AddToBlog from "./AddToBlog";
 import { useState, useEffect } from "react";
 import {
   Dialog,
@@ -161,6 +162,7 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
           )}
         </div>
 
+        <AddToBlog id={recipe.id} />
         {showPlanAction && (
           <PlanRecipeButton recipeId={recipe.id} recipeTitle={recipe.title} showLabel />
         )}
