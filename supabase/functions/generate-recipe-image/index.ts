@@ -1,3 +1,4 @@
+import { watermark } from "./watermark.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // Generates a photo for a saved recipe and stores it on the row. Paid plans only:
@@ -82,7 +83,7 @@ Deno.serve(async (req) => {
         if (!match) throw new Error("Unexpected image format");
         const contentType = match[1].toLowerCase();
         const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1].replace("+xml", "");
-        const bytes = Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0));
+        const bytes = watermark(Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0)), contentType);
 
         // Same bucket and folder as user-uploaded photos; one file per recipe so a regenerate replaces it.
         const path = `${user.id}/ai-${recipe.id}.${ext}`;

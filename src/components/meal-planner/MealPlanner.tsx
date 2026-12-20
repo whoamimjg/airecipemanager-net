@@ -344,6 +344,36 @@ const MealPlanner = () => {
   const getMealsForDaySlot = (date: Date, slot: MealSlot) =>
     mealPlans.filter(mp => mp.date === format(date, "yyyy-MM-dd") && mp.meal_slot === slot);
 
+  const [draggedMeal, setDraggedMeal] = useState<MealPlan | null>(null);
+  const moveMeal = useMutation({
+    mutationFn: async ({ meal, date, slot }: { meal: MealPlan; date: string; slot: MealSlot }) => {
+      const { error } = await supabase.from("meal_plans")
+        .update({ date, meal_slot: slot })
+        .eq("id", meal.id).eq("user_id", meal.user_id)
+        .eq("date", meal.date).eq("meal_slot", meal.meal_slot)
+        .select("id").single();
+      if (error) throw error;
+    },
+    onSuccess: () => toast.success("Meal moved"),
+    onError: () => toast.error("Couldn't move this meal. Check the refreshed planner and try again."),
+    onSettled: async () => {
+      await Promise.all(["meal-plans", "grocery-meal-plans"].map(key =>
+        queryClient.invalidateQueries({ queryKey: [key] })
+      ));
+    },
+  });
+
+  const mealDragProps = (meal: MealPlan) => ({
+    draggable: !moveMeal.isPending,
+    title: "Drag to another day or meal slot",
+    onDragStart: (event: React.DragEvent) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", meal.recipe?.title || "Meal");
+      setDraggedMeal(meal);
+    },
+    onDragEnd: () => setDraggedMeal(null),
+  });
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.currentTarget.classList.add("ring-2", "ring-primary/50", "bg-primary/5");
@@ -356,7 +386,13 @@ const MealPlanner = () => {
   const handleDropEvent = (e: React.DragEvent, date: Date, slot: MealSlot) => {
     e.preventDefault();
     e.currentTarget.classList.remove("ring-2", "ring-primary/50", "bg-primary/5");
-    if (draggedRecipe) {
+    if (draggedMeal) {
+      const target = format(date, "yyyy-MM-dd");
+      if (draggedMeal.date !== target || draggedMeal.meal_slot !== slot) {
+        moveMeal.mutate({ meal: draggedMeal, date: target, slot });
+      }
+      setDraggedMeal(null);
+    } else if (draggedRecipe) {
       addMealPlan.mutate({ recipe_id: draggedRecipe.id, date: format(date, "yyyy-MM-dd"), meal_slot: slot });
       setDraggedRecipe(null);
     }
@@ -470,6 +506,7 @@ const MealPlanner = () => {
                         {meals.map(meal => (
                           <MealHoverCard key={meal.id} meal={meal}>
                             <div
+                              {...mealDragProps(meal)}
                               onClick={() => { if (meal.recipe_id) { haptics.light(); setViewingRecipeId(meal.recipe_id); } }}
                               className={cn(
                                 "group rounded px-1.5 py-1 mb-0.5 text-[11px] border cursor-pointer",
@@ -554,6 +591,7 @@ const MealPlanner = () => {
                 {meals.map(meal => (
                   <MealHoverCard key={meal.id} meal={meal}>
                     <div
+                      {...mealDragProps(meal)}
                       onClick={() => { if (meal.recipe_id) { haptics.light(); setViewingRecipeId(meal.recipe_id); } }}
                       className={cn("group relative rounded-md p-2 mb-1.5 text-xs border cursor-pointer", slot.color)}
                     >
@@ -620,11 +658,12 @@ const MealPlanner = () => {
                     {meals.map(meal => (
                       <div
                         key={meal.id}
+                        {...mealDragProps(meal)}
                         onClick={() => { if (meal.recipe_id) { haptics.light(); setViewingRecipeId(meal.recipe_id); } }}
                         className={cn("flex items-center gap-3 p-3 rounded-lg border cursor-pointer hover:opacity-90 transition-opacity", slot.color)}
                       >
                         {meal.recipe?.image_url && (
-                          <img src={meal.recipe.image_url} alt="" className="h-12 w-12 rounded-md object-cover flex-shrink-0" />
+                          <img draggable={false} src={meal.recipe.image_url} alt="" className="h-12 w-12 rounded-md object-cover flex-shrink-0" />
                         )}
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-sm truncate">{meal.recipe?.title || meal.notes}</p>
