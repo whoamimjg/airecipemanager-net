@@ -290,10 +290,9 @@ async function loadPost(db: SupabaseClient, slug: string) {
   return data;
 }
 
-function postEmailHtml(post: { slug: string; title: string; excerpt: string | null; cover_image_url: string | null; body: string }, unsubscribeUrl: string) {
+function postEmailHtml(post: { slug: string; title: string; excerpt: string | null; cover_image_url: string | null; body: string }, unsubscribeUrl: string, bodyHtml = renderNewsletterMarkdown(post.body ?? "")) {
   const url = `${SITE}/blog/${encodeURIComponent(post.slug)}`;
   const cover = safeNewsletterUrl(post.cover_image_url);
-  const bodyHtml = renderNewsletterMarkdown(post.body ?? "");
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2937;max-width:600px;margin:0 auto;line-height:1.6">
     <p style="color:#6b7280;font-size:13px;margin:0 0 12px">New on the AI Recipe Manager blog</p>
     <h1 style="font-size:26px;line-height:1.25;margin:0 0 12px"><a href="${url}" style="color:#1f2937;text-decoration:none">${esc(post.title)}</a></h1>
@@ -351,13 +350,16 @@ async function sendPost(req: Request, body: { slug?: string }) {
   if (recErr) throw new Error(recErr.message);
   if (!recipients || recipients.length === 0) return json({ slug, sent: 0, skipped: "no subscribers" });
 
+  // Sanitize once before claiming the send, rather than once per recipient.
+  const bodyHtml = renderNewsletterMarkdown(post.body ?? "");
+
   // Claim the post first: a second click, or a retry, can never email it twice.
   const { error: claimErr } = await db.from("newsletter_post_sends").insert({ slug, recipient_count: recipients.length });
   if (claimErr) return json({ error: "This post was already emailed." }, 409);
 
   // Click tracking: every link in the post (not the unsubscribe link) is stored once and
   // rewritten per recipient to the /c/<link>/<subscriber> redirect.
-  const linkIds = await registerLinks(db, slug, postEmailHtml(post, `${SITE}/newsletter/unsubscribe`));
+  const linkIds = await registerLinks(db, slug, postEmailHtml(post, `${SITE}/newsletter/unsubscribe`, bodyHtml));
 
   const messages = recipients.map((r) => {
     const oneClick = `${FUNCTION_URL}/unsubscribe?token=${r.unsubscribe_token}`;
@@ -366,7 +368,7 @@ async function sendPost(req: Request, body: { slug?: string }) {
       to: [r.email],
       reply_to: REPLY_TO,
       subject: post.title,
-      html: trackLinks(postEmailHtml(post, `${SITE}/newsletter/unsubscribe?token=${r.unsubscribe_token}`), linkIds, r.id),
+      html: trackLinks(postEmailHtml(post, `${SITE}/newsletter/unsubscribe?token=${r.unsubscribe_token}`, bodyHtml), linkIds, r.id),
       text: `${post.title}\n\n${post.excerpt ?? ""}\n\nRead it: ${SITE}/blog/${post.slug}\n\nUnsubscribe: ${SITE}/newsletter/unsubscribe?token=${r.unsubscribe_token}\n${POSTAL_ADDRESS}`,
       headers: {
         "List-Unsubscribe": `<${oneClick}>`,
