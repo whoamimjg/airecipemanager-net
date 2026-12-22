@@ -1,3 +1,4 @@
+import { renderGroceryPrint } from "@/lib/grocery-print";
 import { STORE_CATEGORIES, canonicalCategory, aisleIcons, resolveAisle } from "@/lib/grocery-aisles";
 import { useCategories, foodKey } from "./useAisles";
 import GroceryLists from "./GroceryLists";
@@ -874,37 +875,17 @@ const MainList = () => {
   };
 
   const handlePrint = () => {
-
-    const groups = buildShareGroups();
+    const groups = buildShareGroups().map(([category, items]) =>
+      [category, items.map(formatItemLine)] as const
+    );
     const win = window.open("", "_blank", "width=800,height=900");
     if (!win) return;
-    const rows = groups.length === 0
-      ? `<p>No items to buy.</p>`
-      : groups.map(([cat, items]) => `
-          <section style="margin-bottom:18px;break-inside:avoid;">
-            <h2 style="font-size:14px;text-transform:uppercase;letter-spacing:0.06em;border-bottom:2px solid #1B2A3A;padding-bottom:4px;margin:0 0 8px;color:#1B2A3A;">${cat}</h2>
-            <ul style="list-style:none;padding:0;margin:0;">
-              ${items.map(i => `<li style="padding:4px 0;border-bottom:1px solid #eee;display:flex;align-items:center;gap:8px;">
-                <span style="display:inline-block;width:14px;height:14px;border:1.5px solid #4B6981;border-radius:3px;flex-shrink:0;"></span>
-                <span>${formatItemLine(i).replace(/</g, "&lt;")}</span>
-              </li>`).join("")}
-            </ul>
-          </section>
-        `).join("");
-    win.document.write(`<!doctype html><html><head><title>Grocery List</title>
-      <meta charset="utf-8" />
-      <style>
-        body{font-family:Inter,system-ui,sans-serif;color:#1B2A3A;max-width:680px;margin:24px auto;padding:0 16px;}
-        h1{font-size:22px;margin:0 0 4px;}
-        .range{color:#666;font-size:13px;margin-bottom:20px;}
-        @media print { @page { margin: 0.5in; } }
-      </style></head><body>
-      <h1>Grocery List</h1>
-      <div class="range">Planned from ${format(today, "MMM d, yyyy")}</div>
-      ${rows}
-      <script>window.onload=()=>{window.print();}</script>
-    </body></html>`);
-    win.document.close();
+    win.opener = null;
+    renderGroceryPrint(win.document, format(today, "MMM d, yyyy"), groups);
+    win.setTimeout(() => {
+      win.focus();
+      win.print();
+    }, 0);
   };
 
   // OS detection — used to tailor share options
