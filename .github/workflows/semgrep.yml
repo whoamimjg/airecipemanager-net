@@ -1,0 +1,58 @@
+name: Semgrep Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '30 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: semgrep/semgrep
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Scan and report counts only
+        shell: sh
+        run: |
+          report_dir=$(mktemp -d)
+          trap 'rm -rf "$report_dir"' EXIT
+          status=0
+          semgrep scan --config p/default --config p/security-audit --metrics=off --error --json > "$report_dir/results.json" 2> "$report_dir/scan.log" || status=$?
+          python3 - "$report_dir/results.json" "$status" <<'PY'
+          import json
+          import os
+          import sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as report_file:
+                  report = json.load(report_file)
+              findings = len(report["results"])
+              errors = len(report.get("errors", []))
+          except (OSError, ValueError, KeyError, TypeError):
+              print("Semgrep did not produce a valid report. Run the scan locally for diagnostics.")
+              sys.exit(2)
+
+          summary = (
+              f"Semgrep findings: {findings}\n"
+              f"Scan diagnostics: {errors}\n"
+              f"Exit status: {sys.argv[2]}\n"
+              "Detailed findings are omitted because this repository is public. "
+              "Run the same scan locally for details.\n"
+          )
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write(summary)
+          PY
+          exit "$status"
