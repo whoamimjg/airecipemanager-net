@@ -13,7 +13,7 @@
 // business postal address and a one-click unsubscribe link (CAN-SPAM). Each post is
 // recorded in newsletter_post_sends before sending, so it is never emailed twice.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { marked } from "npm:marked@14.1.4";
+import { renderNewsletterMarkdown, safeNewsletterUrl } from "./email-html.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -173,13 +173,17 @@ function previousMonthUtc(now = new Date()): string {
 }
 
 function digestHtml(label: string, period: string, posts: { slug: string; title: string; excerpt: string | null; cover_image_url: string | null }[], unsubscribeUrl: string) {
-  const items = posts.map((p) => `
+  const items = posts.map((p) => {
+    const cover = safeNewsletterUrl(p.cover_image_url);
+    const url = `${SITE}/blog/${encodeURIComponent(p.slug)}`;
+    return `
     <div style="margin:0 0 28px">
-      ${p.cover_image_url ? `<a href="${SITE}/blog/${esc(p.slug)}"><img src="${esc(p.cover_image_url)}" alt="" style="width:100%;border-radius:12px;display:block;margin-bottom:12px" /></a>` : ""}
-      <h2 style="font-size:20px;margin:0 0 6px"><a href="${SITE}/blog/${esc(p.slug)}" style="color:#1f2937;text-decoration:none">${esc(p.title)}</a></h2>
+      ${cover ? `<a href="${url}"><img src="${esc(cover)}" alt="" style="width:100%;border-radius:12px;display:block;margin-bottom:12px" /></a>` : ""}
+      <h2 style="font-size:20px;margin:0 0 6px"><a href="${url}" style="color:#1f2937;text-decoration:none">${esc(p.title)}</a></h2>
       ${p.excerpt ? `<p style="margin:0 0 8px;color:#4b5563">${esc(p.excerpt)}</p>` : ""}
-      <a href="${SITE}/blog/${esc(p.slug)}" style="color:#16a34a">Read the post</a>
-    </div>`).join("");
+      <a href="${url}" style="color:#16a34a">Read the post</a>
+    </div>`;
+  }).join("");
   return `<div style="font-family:system-ui,sans-serif;color:#1f2937;max-width:560px">
     <p style="color:#6b7280;margin-top:0">New from AI Recipe Manager in ${esc(label)}</p>
     ${items}
@@ -288,12 +292,13 @@ async function loadPost(db: SupabaseClient, slug: string) {
 
 function postEmailHtml(post: { slug: string; title: string; excerpt: string | null; cover_image_url: string | null; body: string }, unsubscribeUrl: string) {
   const url = `${SITE}/blog/${encodeURIComponent(post.slug)}`;
-  const bodyHtml = marked.parse(post.body ?? "", { async: false }) as string;
+  const cover = safeNewsletterUrl(post.cover_image_url);
+  const bodyHtml = renderNewsletterMarkdown(post.body ?? "");
   return `<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2937;max-width:600px;margin:0 auto;line-height:1.6">
     <p style="color:#6b7280;font-size:13px;margin:0 0 12px">New on the AI Recipe Manager blog</p>
     <h1 style="font-size:26px;line-height:1.25;margin:0 0 12px"><a href="${url}" style="color:#1f2937;text-decoration:none">${esc(post.title)}</a></h1>
-    ${post.cover_image_url ? `<a href="${url}"><img src="${esc(post.cover_image_url)}" alt="" style="width:100%;border-radius:12px;display:block;margin:0 0 16px" /></a>` : ""}
-    <div style="font-size:16px">${bodyHtml.replace(/<img /g, '<img style="max-width:100%;height:auto;border-radius:8px" ')}</div>
+    ${cover ? `<a href="${url}"><img src="${esc(cover)}" alt="" style="width:100%;border-radius:12px;display:block;margin:0 0 16px" /></a>` : ""}
+    <div style="font-size:16px">${bodyHtml}</div>
     <p style="margin:24px 0"><a href="${url}" style="display:inline-block;background:#16a34a;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Read it on the website</a></p>
     ${footer(unsubscribeUrl)}
   </div>`;
