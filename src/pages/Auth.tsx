@@ -19,6 +19,7 @@ const Auth = () => {
   // here). Only a same-origin path is accepted, never a full URL.
   const rawNext = searchParams.get("next");
   const nextPath = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
+  const isHouseholdInvite = nextPath === "/household/join";
   const [isForgotPassword, setIsForgotPassword] = useState(searchParams.get("mode") === "forgot");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -63,7 +64,7 @@ const Auth = () => {
         const { error } = await signUpWithEmail(email, password, fullName, token);
         if (error) throw error;
         if (planParam) sessionStorage.setItem("pendingPlan", planParam);
-        toast.success("Account created! Check your email to confirm.");
+        toast.success(isHouseholdInvite ? "Confirm your email, then reopen your household invitation." : "Account created! Check your email to confirm.");
       } else {
         const { error } = await signInWithEmail(email, password, token);
         if (error) throw error;
@@ -112,7 +113,7 @@ const Auth = () => {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {!isForgotPassword && (
+          {!isForgotPassword && !isHouseholdInvite && (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <Button
