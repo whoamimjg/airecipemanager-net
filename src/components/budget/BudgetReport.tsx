@@ -1,8 +1,10 @@
 import { useMemo, useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useContentScope } from "@/contexts/ContentScopeContext";
-import { useAuth } from "@/contexts/AuthContext";
+import { getShoppingPreferences, useSaveShoppingPreferences } from "@/hooks/useShoppingPreferences";
+import { HOUSEHOLD_ENABLED } from "@/lib/household";
+import { validBudgetInput } from "@/lib/shopping-preferences";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,25 +55,24 @@ interface BudgetData {
 }
 
 const BudgetReport = () => {
-  const { user } = useAuth();
   const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["budget", scopeKey],
     staleTime: 0, refetchOnWindowFocus: true,
+    refetchInterval: HOUSEHOLD_ENABLED ? 30_000 : false,
     enabled: !!ownerId,
     queryFn: async (): Promise<BudgetData> => {
-      const [profileRes, scansRes, itemsRes, deletionsRes] = await Promise.all([
-        supabase.from("profiles").select("*").eq("user_id", user!.id).maybeSingle(),
+      const [preferences, scansRes, itemsRes, deletionsRes] = await Promise.all([
+        getShoppingPreferences(requireOwner()),
         supabase.from("receipt_scans").select("id, total_amount, receipt_date, created_at").eq("user_id", requireOwner()),
         supabase.from("receipt_items").select("category, price, receipt_id").eq("user_id", requireOwner()),
         supabase.from("inventory_deletions").select("total_cost, deleted_at, reason").eq("user_id", requireOwner()),
       ]);
 
-      for (const result of [profileRes, scansRes, itemsRes, deletionsRes]) if (result.error) throw result.error;
-      const profile: any = profileRes.data || {};
+      for (const result of [scansRes, itemsRes, deletionsRes]) if (result.error) throw result.error;
       const scans = (scansRes.data || []) as any[];
       const items = (itemsRes.data || []) as any[];
       const deletions = (deletionsRes.data || []) as any[];
@@ -101,13 +102,13 @@ const BudgetReport = () => {
         return { label: MONTHS[d.getMonth()], amount: total };
       });
 
-      const monthlyBudget = profile.monthly_grocery_budget != null ? Number(profile.monthly_grocery_budget) : null;
-      const householdSize = profile.household_size != null ? Number(profile.household_size) : null;
+      const monthlyBudget = preferences.monthly_grocery_budget != null ? Number(preferences.monthly_grocery_budget) : null;
+      const householdSize = preferences.household_size != null ? Number(preferences.household_size) : null;
 
       return {
         monthlyBudget,
         householdSize,
-        goal: profile.grocery_goal ?? null,
+        goal: preferences.grocery_goal ?? null,
         monthSpent,
         monthWaste,
         receiptCount: monthScans.length,
@@ -119,6 +120,8 @@ const BudgetReport = () => {
   });
 
   const isSetUp = data?.monthlyBudget != null;
+
+  if (isError) return <Card><CardContent className="space-y-2 pt-6"><p role="alert">Unable to load grocery budget.</p><Button variant="outline" onClick={() => refetch()}>Retry</Button></CardContent></Card>;
 
   if (isLoading) {
     return (
@@ -164,28 +167,27 @@ const BudgetSetup = ({
   onSaved: () => void;
   onCancel?: () => void;
 }) => {
-  const { user } = useAuth();
   const [budget, setBudget] = useState(initial?.monthlyBudget?.toString() ?? "");
   const [household, setHousehold] = useState(initial?.householdSize?.toString() ?? "");
   const [goal, setGoal] = useState(initial?.goal ?? "");
 
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const { error } = await supabase
-        .from("profiles")
-        .update({
-          monthly_grocery_budget: budget ? parseFloat(budget) : null,
-          household_size: household ? parseInt(household) : null,
-          grocery_goal: goal || null,
-        })
-        .eq("user_id", user!.id);
-      if (error) throw error;
-    },
-    onSuccess: () => { toast.success("Budget saved!"); onSaved(); },
-    onError: () => toast.error("Failed to save budget"),
-  });
+  const mutation = useSaveShoppingPreferences();
+  const valid = validBudgetInput(budget, household);
 
-  const valid = !isNaN(parseFloat(budget)) && !isNaN(parseInt(household));
+  async function saveBudget() {
+    if (!valid || mutation.isPending) return;
+    try {
+      await mutation.mutateAsync({
+        monthly_grocery_budget: Number(budget),
+        household_size: Number(household),
+        grocery_goal: goal || null,
+      });
+      toast.success("Budget saved!");
+      onSaved();
+    } catch {
+      toast.error("Failed to save budget. Please try again.");
+    }
+  }
 
   return (
     <Card className="border-border bg-card">
@@ -222,12 +224,12 @@ const BudgetSetup = ({
         </div>
 
         <div className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-          🔒 Your information stays private. We will never sell your data.
+          {HOUSEHOLD_ENABLED ? "Your grocery budget and spending goal are shared with your active household member. Your personal account information stays private." : "Your grocery budget information stays private."}
         </div>
 
         <div className="flex gap-3">
           {onCancel && <Button variant="outline" onClick={onCancel}>Cancel</Button>}
-          <Button className="flex-1" disabled={!valid || mutation.isPending} onClick={() => mutation.mutate()}>
+          <Button className="flex-1" disabled={!valid || mutation.isPending} onClick={saveBudget}>
             {mutation.isPending ? "Saving..." : "Save"}
           </Button>
         </div>
