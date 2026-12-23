@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -18,7 +18,7 @@ interface PlanRecipeButtonProps {
 }
 
 const PlanRecipeButton = ({ recipeId, recipeTitle, showLabel = false }: PlanRecipeButtonProps) => {
-  const { user } = useAuth();
+  const { ownerId, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>();
@@ -26,9 +26,9 @@ const PlanRecipeButton = ({ recipeId, recipeTitle, showLabel = false }: PlanReci
 
   const planMutation = useMutation({
     mutationFn: async ({ date, slot }: { date: Date; slot: string }) => {
-      if (!user) throw new Error("Missing data");
+      if (!ownerId) throw new Error("Missing data");
       const { error } = await supabase.from("meal_plans").insert({
-        user_id: user.id,
+        user_id: requireOwner(),
         recipe_id: recipeId,
         date: format(date, "yyyy-MM-dd"),
         meal_slot: slot,
