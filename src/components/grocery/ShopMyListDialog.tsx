@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -52,6 +53,7 @@ type SavedList = {
  */
 const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: Props) => {
   const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [saved, setSaved] = useState<SavedList | null>(null);
   const [saving, setSaving] = useState(false);
@@ -74,30 +76,31 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
   // Latest saved list, polled while the dialog is open so an agent's report
   // shows up without a refresh.
   const { data: latest } = useQuery({
-    queryKey: ["shopping-list-latest", user?.id],
+    queryKey: ["shopping-list-latest", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("shopping_lists")
         .select("id, store, item_count, status, created_at, result")
-        .eq("user_id", user!.id)
+        .eq("user_id", requireOwner())
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
       if (error) throw error;
       return (data as SavedList | null) ?? null;
     },
-    enabled: !!user && open,
+    enabled: !!ownerId && open,
     refetchInterval: open ? 15_000 : false,
   });
 
   const saveSnapshot = async (storeId: string | null) => {
-    if (!user || items.length === 0) return;
+    if (!ownerId || items.length === 0) return;
     setSaving(true);
     try {
       const { data, error } = await supabase
         .from("shopping_lists")
         .insert({
-          user_id: user.id,
+          user_id: requireOwner(),
           store: storeId,
           zip_code: zip,
           range_label: rangeLabel,
@@ -135,11 +138,11 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
       setSaved(null);
       return;
     }
-    if (savedForOpen.current || !user || profile === undefined) return;
+    if (savedForOpen.current || !ownerId || profile === undefined) return;
     savedForOpen.current = true;
     void saveSnapshot(preferredStore);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user, profile]);
+  }, [open, ownerId, profile]);
 
   const changeStore = async (id: string) => {
     if (!user) return;
