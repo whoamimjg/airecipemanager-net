@@ -349,7 +349,15 @@ export type Database = {
           price?: number | null
           is_checked?: boolean
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "grocery_list_items_list_id_fkey"
+            columns: ["list_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "grocery_lists"
+            referencedColumns: ["id", "user_id"]
+          }
+        ]
       }
       ingredient_aisles: {
         Row: {
@@ -595,10 +603,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "meal_plans_recipe_id_fkey"
-            columns: ["recipe_id"]
+            columns: ["recipe_id", "user_id"]
             isOneToOne: false
             referencedRelation: "recipes"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "user_id"]
           },
         ]
       }
@@ -915,10 +923,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "receipt_items_receipt_id_fkey"
-            columns: ["receipt_id"]
+            columns: ["receipt_id", "user_id"]
             isOneToOne: false
             referencedRelation: "receipt_scans"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "user_id"]
           },
         ]
       }
