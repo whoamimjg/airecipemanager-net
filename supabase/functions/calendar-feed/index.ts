@@ -70,6 +70,7 @@ Deno.serve(async (req) => {
       const { data: recipes } = await supabase
         .from("recipes")
         .select("id, title, prep_time, cook_time")
+        .eq("user_id", profile.user_id)
         .in("id", recipeIds);
       if (recipes) {
         recipesMap = Object.fromEntries(recipes.map((r: any) => [r.id, r]));
