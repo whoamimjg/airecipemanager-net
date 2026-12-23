@@ -1,3 +1,4 @@
+import ShoppingPreferencesCard from "@/components/account/ShoppingPreferencesCard";
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useContentScope } from "@/contexts/ContentScopeContext";
@@ -314,8 +315,10 @@ const AccountSettings = () => {
     try {
       const updates = {
         display_name: displayName || null,
-        zip_code: zipCode.trim() || null,
-        preferred_store: preferredStore || null,
+        ...(HOUSEHOLD_ENABLED ? {} : {
+          zip_code: zipCode.trim() || null,
+          preferred_store: preferredStore || null,
+        }),
         diet_restrictions: dietRestrictions,
 
         breakfast_time: breakfastTime + ":00",
@@ -470,6 +473,7 @@ const AccountSettings = () => {
             <Input value={user?.email ?? ""} disabled className="opacity-60" />
           </div>
 
+          {!HOUSEHOLD_ENABLED && <>
           {/* ZIP code for store pricing */}
           <div className="space-y-1">
             <Label htmlFor="zipCode">ZIP Code</Label>
@@ -501,8 +505,12 @@ const AccountSettings = () => {
             <p className="text-xs text-muted-foreground">Where “Shop my list” on the grocery list sends you, or your AI assistant, to fill a cart.</p>
           </div>
 
+          </>}
+
         </CardContent>
       </Card>
+
+      {HOUSEHOLD_ENABLED && <ShoppingPreferencesCard />}
 
       {/* Diet & Meal Preferences */}
       <Card>
