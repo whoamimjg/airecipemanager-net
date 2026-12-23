@@ -42,7 +42,7 @@ create table storage.objects (id uuid primary key default gen_random_uuid(), buc
 alter table storage.objects enable row level security;
 grant select,insert,update,delete on storage.objects to authenticated;
 grant select on storage.objects to anon;
-create function storage.foldername(path text) returns text[] language sql immutable as $ select string_to_array(path,'/') $;
+create function storage.foldername(path text) returns text[] language sql immutable as $$ select string_to_array(path,'/') $$;
 create policy "Recipe images are publicly accessible" on storage.objects for select using (bucket_id='recipe-images');
 create policy "Users can upload their own recipe images" on storage.objects for insert with check (bucket_id='recipe-images' and (storage.foldername(name))[1]=auth.uid()::text);
 create policy "Users can update their own recipe images" on storage.objects for update using (bucket_id='recipe-images' and (storage.foldername(name))[1]=auth.uid()::text);
@@ -129,7 +129,7 @@ create policy "shopping_lists_delete_own" on public.shopping_lists for DELETE to
 create policy "shopping_lists_insert_own" on public.shopping_lists for INSERT to public with check (auth.uid()=user_id);
 create policy "shopping_lists_select_own" on public.shopping_lists for SELECT to public using (auth.uid()=user_id);
 create policy "shopping_lists_update_own" on public.shopping_lists for UPDATE to public using (auth.uid()=user_id) with check (auth.uid()=user_id);
-create function public.enforce_recipe_plan_limit() returns trigger language plpgsql security definer as $ begin return new; end $;
+create function public.enforce_recipe_plan_limit() returns trigger language plpgsql security definer as $$ begin return new; end $$;
 create trigger recipes_enforce_plan_limit before insert on public.recipes for each row execute function public.enforce_recipe_plan_limit();`);
 const seeded = {};
 for (const table of tables) {
