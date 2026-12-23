@@ -22,6 +22,9 @@ import CalendarSync from "@/components/account/CalendarSync";
 import FeedbackForm from "@/components/account/FeedbackForm";
 import KnowledgeBase from "@/components/account/KnowledgeBase";
 import BlogEmailsSetting from "@/components/account/BlogEmailsSetting";
+import HouseholdSettings from "@/components/account/HouseholdSettings";
+import { useHousehold } from "@/hooks/useHousehold";
+import { HOUSEHOLD_ENABLED, mayManageHouseholdBilling } from "@/lib/household";
 
 const DIET_GROUPS: { label: string; options: string[] }[] = [
   {
@@ -99,6 +102,8 @@ function billingSourceOf(paymentMethod: string | null | undefined): BillingSourc
 
 const AccountSettings = () => {
   const { user, signOut } = useAuth();
+  const household = useHousehold();
+  const canManageBilling = mayManageHouseholdBilling(HOUSEHOLD_ENABLED, household.isSuccess ? household.data : undefined);
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -203,7 +208,7 @@ const AccountSettings = () => {
   };
 
   const startCheckout = async (plan: PaidPlan) => {
-    if (!user) return;
+    if (!user || !canManageBilling) return;
     if (hasPaidPlan && billingSource.kind === "store") {
       // Buying here as well would bill the customer twice.
       toast.info(`Your plan is billed through ${billingSource.label}. Change it there.`, {
@@ -236,14 +241,14 @@ const AccountSettings = () => {
   // Sign-up from a pricing card lands here as /account?checkout=<plan>.
   useEffect(() => {
     const pending = pendingCheckout.current;
-    if (!user || subscription === undefined || !pending) return;
+    if (!user || subscription === undefined || !pending || !canManageBilling) return;
     pendingCheckout.current = null;
     setSearchParams({}, { replace: true });
     if (pending === "basic" || pending === "pro" || pending === "unlimited") startCheckout(pending);
-  }, [user, subscription]);
+  }, [user, subscription, canManageBilling]);
 
   const handleManageSubscription = async () => {
-    if (!user) return;
+    if (!user || !canManageBilling) return;
     if (billingSource.kind === "store") {
       window.open(billingSource.url, "_blank");
       return;
@@ -565,6 +570,8 @@ const AccountSettings = () => {
         </CardContent>
       </Card>
 
+      {HOUSEHOLD_ENABLED && <HouseholdSettings household={household} />}
+      {canManageBilling && <>
       {/* Subscription */}
       <Card id="subscription" className="scroll-mt-4">
         <CardHeader>
@@ -695,6 +702,8 @@ const AccountSettings = () => {
         </CardContent>
       </Card>
 
+
+      </>}
 
       {/* Mobile apps (pre-release) */}
       <Card>
