@@ -13,6 +13,7 @@
 //   - nothing on the user's list is ever hidden or deleted from here.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { McpServer, StreamableHttpTransport } from "npm:mcp-lite@0.10.0";
+import { resolveHouseholdScope } from "../_shared/household-scope.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -48,7 +49,7 @@ const unauthorized = (detail: string) =>
 
 // ---------- auth ----------
 
-type Shopper = { id: string; email: string | null; supabase: SupabaseClient };
+type Shopper = { id: string; email: string | null; dataOwnerId: string; supabase: SupabaseClient };
 
 // Validating a token is a round trip to Auth; cache briefly so a burst of tool
 // calls in one shopping run doesn't pay it every time.
@@ -75,7 +76,8 @@ async function authenticate(req: Request): Promise<Shopper | null> {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
-  return { ...user, supabase };
+  const scope = await resolveHouseholdScope(user.id, () => supabase.rpc("household_state"));
+  return { ...user, dataOwnerId: scope.dataOwnerId, supabase };
 }
 
 // ---------- domain ----------
@@ -157,7 +159,7 @@ async function tickItems(shopper: Shopper, items: { key: string; name?: string |
   const now = new Date().toISOString();
   const { error } = await supabase
     .from("grocery_checked_keys")
-    .upsert(keys.map((item_key) => ({ user_id: shopper.id, item_key, created_at: now })), {
+    .upsert(keys.map((item_key) => ({ user_id: shopper.dataOwnerId, item_key, created_at: now })), {
       onConflict: "user_id,item_key",
     });
   if (error) throw new Error(error.message);
@@ -165,13 +167,36 @@ async function tickItems(shopper: Shopper, items: { key: string; name?: string |
   const wanted = new Set(
     items.flatMap((i) => [i.key, i.name ?? ""]).map((n) => String(n).trim().toLowerCase()).filter(Boolean),
   );
-  const { data: manual } = await supabase.from("grocery_items").select("id, name").eq("is_checked", false);
+  const { data: manual } = await supabase.from("grocery_items").select("id, name").eq("user_id", shopper.dataOwnerId).eq("is_checked", false);
   const ids = (manual ?? []).filter((m) => wanted.has(String(m.name).trim().toLowerCase())).map((m) => m.id);
   if (ids.length > 0) {
-    const { error: e2 } = await supabase.from("grocery_items").update({ is_checked: true }).in("id", ids);
+    const { error: e2 } = await supabase.from("grocery_items").update({ is_checked: true }).eq("user_id", shopper.dataOwnerId).in("id", ids);
     if (e2) throw new Error(e2.message);
   }
   return { ticked_keys: keys.length, ticked_manual: ids.length };
+}
+
+// Personal identity and dietary restrictions stay private; shopping defaults
+// come from the explicitly allowlisted household preference RPC.
+async function shoppingProfile(shopper: Shopper) {
+  const { supabase } = shopper;
+  const { data: personal, error: personalError } = await supabase
+    .from("profiles")
+    .select("display_name, diet_restrictions")
+    .eq("user_id", shopper.id)
+    .maybeSingle();
+  if (personalError) throw new Error("Personal profile unavailable");
+  const { data: preferences, error } = await supabase.rpc("household_preferences_get", {
+    expected_owner: shopper.dataOwnerId,
+  });
+  if (error || !preferences) throw new Error("Shopping preferences unavailable");
+  return { ...personal, ...preferences } as {
+    display_name?: string | null;
+    diet_restrictions?: string[];
+    preferred_store?: string | null;
+    zip_code?: string | null;
+    household_size?: number | null;
+  };
 }
 
 function buildServer(shopper: Shopper) {
@@ -198,16 +223,14 @@ function buildServer(shopper: Shopper) {
       let query = supabase
         .from("shopping_lists")
         .select("id, store, zip_code, range_label, items, item_count, status, result, created_at")
+        .eq("user_id", shopper.dataOwnerId)
         .order("created_at", { ascending: false })
         .limit(1);
       if (args?.list_id) query = query.eq("id", args.list_id);
       const { data: rows, error } = await query;
       if (error) throw new Error(error.message);
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("display_name, preferred_store, zip_code, diet_restrictions, household_size")
-        .maybeSingle();
+      const profile = await shoppingProfile(shopper);
 
       const list = rows?.[0];
       if (!list) {
@@ -259,11 +282,7 @@ function buildServer(shopper: Shopper) {
       "The user's shopping preferences: preferred store, ZIP code, diet restrictions and household size.",
     inputSchema: { type: "object", properties: {} },
     handler: async () => {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("display_name, preferred_store, zip_code, diet_restrictions, household_size")
-        .maybeSingle();
-      if (error) throw new Error(error.message);
+      const data = await shoppingProfile(shopper);
       return text({
         account_email: shopper.email,
         first_name: (data?.display_name ?? "").split(" ")[0] || null,
@@ -340,6 +359,7 @@ function buildServer(shopper: Shopper) {
         .from("shopping_lists")
         .update({ status: args.status, result, updated_at: new Date().toISOString() })
         .eq("id", args.list_id)
+        .eq("user_id", shopper.dataOwnerId)
         .select("id, items")
         .maybeSingle();
       if (error) throw new Error(error.message);
@@ -428,16 +448,15 @@ Deno.serve(async (req) => {
 
   if (sub !== "/") return new Response("Not found", { status: 404, headers: CORS });
 
-  const shopper = await authenticate(req);
-  if (!shopper) return unauthorized("Sign in to AI Recipe Manager to use this connector.");
-
   try {
+    const shopper = await authenticate(req);
+    if (!shopper) return unauthorized("Sign in to AI Recipe Manager to use this connector.");
     const transport = new StreamableHttpTransport();
     const handle = transport.bind(buildServer(shopper));
     return withCors(await handle(req));
   } catch (err) {
     console.error("mcp request failed", err);
-    return new Response(JSON.stringify({ error: "server_error", message: String((err as Error)?.message ?? err) }), {
+    return new Response(JSON.stringify({ error: "server_error", message: "The shopping connector is temporarily unavailable." }), {
       status: 500,
       headers: { ...CORS, "Content-Type": "application/json" },
     });
