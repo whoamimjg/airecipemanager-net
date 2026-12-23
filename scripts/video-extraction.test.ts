@@ -14,7 +14,11 @@ function setup(outcome: object = { status: 'success', recipe }, status = 200, re
   const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const target = String(input); calls.push(target);
     if (target.endsWith('/auth/v1/user')) return Response.json({ id: 'user-1' });
-    if (target.endsWith('/reserve_video_import')) return Response.json(reserve);
+    if (target.endsWith('/reserve_household_video_import')) {
+      expect(JSON.parse(String(init?.body))).toEqual({ p_actor_id: 'user-1', p_request_id: 'request-1' });
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer service');
+      return Response.json(reserve);
+    }
     if (target.endsWith('/finish_video_import')) return Response.json({ finished: true });
     expect(target).toBe('https://api.clipparse.com/v1/extract');
     expect(new Headers(init?.headers).get('X-API-Key')).toBe('secret');
@@ -54,6 +58,11 @@ describe('authenticated extraction', () => {
     const s = setup(); const result = await s.handler(s.request());
     expect(result.status).toBe(200); expect(await result.json()).toMatchObject({ success: true, recipe: { title: recipe.title } });
     expect(s.calls).toHaveLength(4); expect(s.calls.at(-1)).toContain('finish_video_import');
+  });
+  it('ignores a client-supplied owner or actor when reserving credits', async () => {
+    const s = setup();
+    const response = await s.handler(s.request({ url, user_id: 'other', owner_id: 'other', p_actor_id: 'other' }));
+    expect(response.status).toBe(200);
   });
   it('stops at the atomic usage gate', async () => {
     const s = setup({}, 200, { allowed: false, code: 'daily_limit', retry_after: 60 } as never);
