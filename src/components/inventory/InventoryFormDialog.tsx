@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -51,7 +51,7 @@ const CATEGORIES = [
 ];
 
 const InventoryFormDialog = ({ item, open, onOpenChange }: InventoryFormDialogProps) => {
-  const { user } = useAuth();
+  const { requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const isEditing = !!item;
 
@@ -79,12 +79,12 @@ const InventoryFormDialog = ({ item, open, onOpenChange }: InventoryFormDialogPr
         price_per_unit: pricePerUnit ? parseFloat(pricePerUnit) : null,
         expiration_date: expirationDate || null,
         notes: notes || null,
-        user_id: user!.id,
+        user_id: requireOwner(),
         updated_at: new Date().toISOString(),
       };
 
       if (isEditing) {
-        const { error } = await supabase.from("inventory_items").update(data).eq("id", item!.id);
+        const { error } = await supabase.from("inventory_items").update(data).eq("user_id", requireOwner()).eq("id", item!.id);
         if (error) throw error;
       } else {
         const { error } = await supabase.from("inventory_items").insert(data);
