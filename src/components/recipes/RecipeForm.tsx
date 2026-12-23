@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState, useRef, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,7 +33,7 @@ interface RecipeFormProps {
 }
 
 const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
-  const { user } = useAuth();
+  const { ownerId, requireOwner, household } = useContentScope();
   const queryClient = useQueryClient();
   const isEditing = !!recipe && !isNew;
 
@@ -51,7 +51,7 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!user) {
+    if (!ownerId) {
       toast.error("You must be signed in to upload images");
       return;
     }
@@ -66,7 +66,7 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
     setUploadingImage(true);
     try {
       const ext = file.name.split(".").pop() || "jpg";
-      const path = `${user.id}/${Date.now()}.${ext}`;
+      const path = `${requireOwner()}/${Date.now()}.${ext}`;
       const { error: uploadError } = await supabase.storage
         .from("recipe-images")
         .upload(path, file, { cacheControl: "3600", upsert: false });
@@ -162,13 +162,13 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
 
   const handleStepImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, idx: number) => {
     const file = e.target.files?.[0];
-    if (!file || !user) return;
+    if (!file || !ownerId) return;
     if (!file.type.startsWith("image/")) { toast.error("Please select an image file"); return; }
     if (file.size > 5 * 1024 * 1024) { toast.error("Image must be smaller than 5MB"); return; }
     setUploadingStepIdx(idx);
     try {
       const ext = file.name.split(".").pop() || "jpg";
-      const path = `${user.id}/steps/${Date.now()}.${ext}`;
+      const path = `${requireOwner()}/steps/${Date.now()}.${ext}`;
       const { error: uploadError } = await supabase.storage
         .from("recipe-images").upload(path, file, { cacheControl: "3600", upsert: false });
       if (uploadError) throw uploadError;
@@ -215,11 +215,11 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
               ? { heading: s.heading.trim() }
               : { text: s.text.trim(), image_url: s.image_url || "" }
           ),
-        user_id: user!.id,
+        user_id: requireOwner(),
       };
 
       if (isEditing) {
-        const { error } = await supabase.from("recipes").update(data).eq("id", recipe!.id);
+        const { error } = await supabase.from("recipes").update(data).eq("user_id", requireOwner()).eq("id", recipe!.id);
         if (error) throw error;
       } else {
         const { error } = await supabase.from("recipes").insert(data);
@@ -232,7 +232,7 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
       haptics.success();
       onClose();
     },
-    onError: (error) => { toast.error(recipeSaveErrorMessage(error)); haptics.error(); },
+    onError: (error) => { toast.error(recipeSaveErrorMessage(error, undefined, household?.role !== "member")); haptics.error(); },
   });
 
   const addItem = (list: string[], setter: (v: string[]) => void) => {
