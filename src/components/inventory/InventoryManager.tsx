@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -72,7 +72,7 @@ const getExpirationStatus = (date: string | null) => {
 };
 
 const InventoryManager = () => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
   const [search, setSearch] = useState("");
@@ -92,16 +92,17 @@ const InventoryManager = () => {
   const [bulkNotes, setBulkNotes] = useState("");
 
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ["inventory", user?.id],
+    queryKey: ["inventory", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .order("name", { ascending: true });
       if (error) throw error;
       return data as InventoryItem[];
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const deleteMutation = useMutation({
@@ -110,7 +111,7 @@ const InventoryManager = () => {
       if (!item) throw new Error("Item not found");
 
       const { error: logError } = await supabase.from("inventory_deletions").insert({
-        user_id: user!.id,
+        user_id: requireOwner(),
         item_name: item.name,
         category: item.category,
         quantity: item.quantity,
@@ -122,7 +123,7 @@ const InventoryManager = () => {
       });
       if (logError) throw logError;
 
-      const { error } = await supabase.from("inventory_items").delete().eq("id", id);
+      const { error } = await supabase.from("inventory_items").delete().eq("user_id", requireOwner()).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -138,7 +139,7 @@ const InventoryManager = () => {
 
   const quickDeleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("inventory_items").delete().eq("id", id);
+      const { error } = await supabase.from("inventory_items").delete().eq("user_id", requireOwner()).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -153,7 +154,7 @@ const InventoryManager = () => {
 
   const bulkQuickDeleteMutation = useMutation({
     mutationFn: async (ids: string[]) => {
-      const { error } = await supabase.from("inventory_items").delete().in("id", ids);
+      const { error } = await supabase.from("inventory_items").delete().eq("user_id", requireOwner()).in("id", ids);
       if (error) throw error;
     },
     onSuccess: (_, ids) => {
@@ -175,7 +176,7 @@ const InventoryManager = () => {
 
       // Log all deletions
       const deletionLogs = selectedItems.map((item) => ({
-        user_id: user!.id,
+        user_id: requireOwner(),
         item_name: item.name,
         category: item.category,
         quantity: item.quantity,
@@ -189,7 +190,7 @@ const InventoryManager = () => {
       const { error: logError } = await supabase.from("inventory_deletions").insert(deletionLogs);
       if (logError) throw logError;
 
-      const { error } = await supabase.from("inventory_items").delete().in("id", ids);
+      const { error } = await supabase.from("inventory_items").delete().eq("user_id", requireOwner()).in("id", ids);
       if (error) throw error;
     },
     onSuccess: (_, variables) => {
