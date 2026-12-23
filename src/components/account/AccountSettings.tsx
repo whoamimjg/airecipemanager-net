@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
@@ -102,6 +103,7 @@ function billingSourceOf(paymentMethod: string | null | undefined): BillingSourc
 
 const AccountSettings = () => {
   const { user, signOut } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const household = useHousehold();
   const canManageBilling = mayManageHouseholdBilling(HOUSEHOLD_ENABLED, household.isSuccess ? household.data : undefined);
   const queryClient = useQueryClient();
@@ -160,16 +162,17 @@ const AccountSettings = () => {
 
   // Fetch recipe count
   const { data: recipeCount } = useQuery({
-    queryKey: ["recipeCount", user?.id],
+    queryKey: ["recipes", scopeKey, "count"],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { count, error } = await supabase
         .from("recipes")
         .select("*", { count: "exact", head: true })
-        .eq("user_id", user!.id);
+        .eq("user_id", requireOwner());
       if (error) throw error;
       return count ?? 0;
     },
-    enabled: !!user,
+    enabled: !!ownerId && canManageBilling,
   });
 
 
