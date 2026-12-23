@@ -7,7 +7,7 @@ import { useState, useMemo, useEffect } from "react";
 import { addDays, format, startOfDay } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
+import { getShoppingPreferences } from "@/hooks/useShoppingPreferences";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -77,7 +77,6 @@ const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryIte
 
 
 const MainList = () => {
-  const { user } = useAuth();
   const { ownerId, scopeKey, requireOwner } = useContentScope();
   const today = startOfDay(new Date());
 
@@ -831,14 +830,16 @@ const MainList = () => {
   const normalizeKeyLocal = (n: string) => n.trim().toLowerCase().replace(/\s+/g, " ");
 
   const fetchPricesForStore = async (storeId: StoreId) => {
-    if (!user) return;
-    // Always read the latest ZIP straight from the DB — avoids stale cache
-    const { data: profileRow } = await supabase
-      .from("profiles")
-      .select("zip_code")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const zip = ((profileRow as any)?.zip_code ?? "").toString().trim();
+    if (!ownerId) return;
+    // Revalidate the effective account scope before requesting store prices.
+    let zip: string;
+    try {
+      const preferences = await getShoppingPreferences(requireOwner());
+      zip = (preferences.zip_code ?? "").trim();
+    } catch {
+      toast({ title: "Shopping preferences unavailable", description: "Please try again.", variant: "destructive" });
+      return;
+    }
     if (!zip || !/^\d{5}$/.test(zip)) {
       toast({
         title: "Add your ZIP code",
