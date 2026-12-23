@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ContentScopeProvider } from "@/contexts/ContentScopeContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
@@ -50,6 +51,7 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AuthProvider>
+          <ContentScopeProvider>
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/auth" element={<Auth />} />
@@ -81,6 +83,7 @@ const App = () => (
             <Route path="/household/join" element={<HouseholdJoin />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </ContentScopeProvider>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>
