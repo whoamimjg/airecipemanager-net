@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -53,20 +54,23 @@ interface BudgetData {
 
 const BudgetReport = () => {
   const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["budget", user?.id],
-    enabled: !!user,
+    queryKey: ["budget", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
+    enabled: !!ownerId,
     queryFn: async (): Promise<BudgetData> => {
       const [profileRes, scansRes, itemsRes, deletionsRes] = await Promise.all([
         supabase.from("profiles").select("*").eq("user_id", user!.id).maybeSingle(),
-        supabase.from("receipt_scans").select("id, total_amount, receipt_date, created_at"),
-        supabase.from("receipt_items").select("category, price, receipt_id"),
-        supabase.from("inventory_deletions").select("total_cost, deleted_at, reason"),
+        supabase.from("receipt_scans").select("id, total_amount, receipt_date, created_at").eq("user_id", requireOwner()),
+        supabase.from("receipt_items").select("category, price, receipt_id").eq("user_id", requireOwner()),
+        supabase.from("inventory_deletions").select("total_cost, deleted_at, reason").eq("user_id", requireOwner()),
       ]);
 
+      for (const result of [profileRes, scansRes, itemsRes, deletionsRes]) if (result.error) throw result.error;
       const profile: any = profileRes.data || {};
       const scans = (scansRes.data || []) as any[];
       const items = (itemsRes.data || []) as any[];
@@ -140,7 +144,7 @@ const BudgetReport = () => {
           initial={data}
           onSaved={() => {
             setEditing(false);
-            queryClient.invalidateQueries({ queryKey: ["budget", user?.id] });
+            queryClient.invalidateQueries({ queryKey: ["budget"] });
           }}
           onCancel={isSetUp ? () => setEditing(false) : undefined}
         />
