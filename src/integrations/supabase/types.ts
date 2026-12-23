@@ -1177,6 +1177,12 @@ export type Database = {
     }
     Functions: {
       create_blog_draft: { Args: { source_id: string }; Returns: string }
+      household_state: { Args: never; Returns: Json }
+      household_data_owner: { Args: never; Returns: string }
+      household_create_invite: { Args: { invite_email: string }; Returns: string }
+      household_accept_invite: { Args: { invite_token: string }; Returns: string }
+      household_cancel_invite: { Args: never; Returns: undefined }
+      household_leave_or_remove: { Args: never; Returns: undefined }
       enqueue_admin_notification: {
         Args: {
           p_body: string
