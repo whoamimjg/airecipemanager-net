@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { canonicalRecipeUrl, toUserRecipeInsert, type PublicRecipe } from "@/lib/public-recipes";
@@ -16,19 +17,21 @@ import { canonicalRecipeUrl, toUserRecipeInsert, type PublicRecipe } from "@/lib
  */
 const AddToRecipesButton = ({ recipe, size = "lg" }: { recipe: PublicRecipe; size?: "default" | "lg" }) => {
   const { user, loading } = useAuth();
+  const { ownerId, scopeKey, requireOwner, pending, retry } = useContentScope();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const sourceUrl = canonicalRecipeUrl(recipe.slug);
 
   const { data: existingId, isLoading: checking } = useQuery({
-    queryKey: ["my-copy", user?.id, recipe.id],
-    enabled: !!user,
+    queryKey: ["my-copy", scopeKey, recipe.id],
+    staleTime: 0, refetchOnWindowFocus: true,
+    enabled: !!ownerId,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("recipes")
         .select("id")
-        .eq("user_id", user!.id)
+        .eq("user_id", requireOwner())
         .eq("source_url", sourceUrl)
         .limit(1)
         .maybeSingle();
@@ -39,7 +42,7 @@ const AddToRecipesButton = ({ recipe, size = "lg" }: { recipe: PublicRecipe; siz
 
   const add = useMutation({
     mutationFn: async () => {
-      const { error } = await supabase.from("recipes").insert(toUserRecipeInsert(recipe, user!.id));
+      const { error } = await supabase.from("recipes").insert(toUserRecipeInsert(recipe, requireOwner()));
       if (error) throw error;
     },
     onSuccess: () => {
@@ -58,15 +61,15 @@ const AddToRecipesButton = ({ recipe, size = "lg" }: { recipe: PublicRecipe; siz
 
   // Returning from sign-in with ?add=1: add once, then clear the flag so a refresh doesn't add again.
   useEffect(() => {
-    if (!user || loading || checking || searchParams.get("add") !== "1") return;
+    if (!ownerId || loading || checking || searchParams.get("add") !== "1") return;
     const next = new URLSearchParams(searchParams);
     next.delete("add");
     setSearchParams(next, { replace: true });
     if (!existingId && !add.isPending) add.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, loading, checking, existingId, searchParams]);
+  }, [ownerId, loading, checking, existingId, searchParams]);
 
-  if (loading) {
+  if (loading || pending) {
     return <Button size={size} disabled>Add to your AI Recipe Manager</Button>;
   }
 
@@ -83,6 +86,8 @@ const AddToRecipesButton = ({ recipe, size = "lg" }: { recipe: PublicRecipe; siz
       </div>
     );
   }
+
+  if (!ownerId) return <Button size={size} variant="outline" onClick={retry}>Retry household access</Button>;
 
   if (existingId) {
     return (

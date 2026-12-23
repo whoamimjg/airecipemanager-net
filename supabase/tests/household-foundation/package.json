@@ -1,0 +1,11 @@
+{
+  "name": "household-foundation-test",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test-household.mjs && node test-shared-resources.mjs && node test-shared-preferences.mjs && node test-video-allowance.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  }
+}

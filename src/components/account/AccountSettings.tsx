@@ -1,5 +1,7 @@
+import ShoppingPreferencesCard from "@/components/account/ShoppingPreferencesCard";
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,6 +24,9 @@ import CalendarSync from "@/components/account/CalendarSync";
 import FeedbackForm from "@/components/account/FeedbackForm";
 import KnowledgeBase from "@/components/account/KnowledgeBase";
 import BlogEmailsSetting from "@/components/account/BlogEmailsSetting";
+import HouseholdSettings from "@/components/account/HouseholdSettings";
+import { useHousehold } from "@/hooks/useHousehold";
+import { HOUSEHOLD_ENABLED, mayManageHouseholdBilling } from "@/lib/household";
 
 const DIET_GROUPS: { label: string; options: string[] }[] = [
   {
@@ -99,6 +104,9 @@ function billingSourceOf(paymentMethod: string | null | undefined): BillingSourc
 
 const AccountSettings = () => {
   const { user, signOut } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
+  const household = useHousehold();
+  const canManageBilling = mayManageHouseholdBilling(HOUSEHOLD_ENABLED, household.isSuccess ? household.data : undefined);
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -155,16 +163,17 @@ const AccountSettings = () => {
 
   // Fetch recipe count
   const { data: recipeCount } = useQuery({
-    queryKey: ["recipeCount", user?.id],
+    queryKey: ["recipes", scopeKey, "count"],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { count, error } = await supabase
         .from("recipes")
         .select("*", { count: "exact", head: true })
-        .eq("user_id", user!.id);
+        .eq("user_id", requireOwner());
       if (error) throw error;
       return count ?? 0;
     },
-    enabled: !!user,
+    enabled: !!ownerId && canManageBilling,
   });
 
 
@@ -203,7 +212,7 @@ const AccountSettings = () => {
   };
 
   const startCheckout = async (plan: PaidPlan) => {
-    if (!user) return;
+    if (!user || !canManageBilling) return;
     if (hasPaidPlan && billingSource.kind === "store") {
       // Buying here as well would bill the customer twice.
       toast.info(`Your plan is billed through ${billingSource.label}. Change it there.`, {
@@ -236,14 +245,14 @@ const AccountSettings = () => {
   // Sign-up from a pricing card lands here as /account?checkout=<plan>.
   useEffect(() => {
     const pending = pendingCheckout.current;
-    if (!user || subscription === undefined || !pending) return;
+    if (!user || subscription === undefined || !pending || !canManageBilling) return;
     pendingCheckout.current = null;
     setSearchParams({}, { replace: true });
     if (pending === "basic" || pending === "pro" || pending === "unlimited") startCheckout(pending);
-  }, [user, subscription]);
+  }, [user, subscription, canManageBilling]);
 
   const handleManageSubscription = async () => {
-    if (!user) return;
+    if (!user || !canManageBilling) return;
     if (billingSource.kind === "store") {
       window.open(billingSource.url, "_blank");
       return;
@@ -306,8 +315,10 @@ const AccountSettings = () => {
     try {
       const updates = {
         display_name: displayName || null,
-        zip_code: zipCode.trim() || null,
-        preferred_store: preferredStore || null,
+        ...(HOUSEHOLD_ENABLED ? {} : {
+          zip_code: zipCode.trim() || null,
+          preferred_store: preferredStore || null,
+        }),
         diet_restrictions: dietRestrictions,
 
         breakfast_time: breakfastTime + ":00",
@@ -462,6 +473,7 @@ const AccountSettings = () => {
             <Input value={user?.email ?? ""} disabled className="opacity-60" />
           </div>
 
+          {!HOUSEHOLD_ENABLED && <>
           {/* ZIP code for store pricing */}
           <div className="space-y-1">
             <Label htmlFor="zipCode">ZIP Code</Label>
@@ -493,8 +505,12 @@ const AccountSettings = () => {
             <p className="text-xs text-muted-foreground">Where “Shop my list” on the grocery list sends you, or your AI assistant, to fill a cart.</p>
           </div>
 
+          </>}
+
         </CardContent>
       </Card>
+
+      {HOUSEHOLD_ENABLED && <ShoppingPreferencesCard />}
 
       {/* Diet & Meal Preferences */}
       <Card>
@@ -565,6 +581,8 @@ const AccountSettings = () => {
         </CardContent>
       </Card>
 
+      {HOUSEHOLD_ENABLED && <HouseholdSettings household={household} />}
+      {canManageBilling && <>
       {/* Subscription */}
       <Card id="subscription" className="scroll-mt-4">
         <CardHeader>
@@ -695,6 +713,8 @@ const AccountSettings = () => {
         </CardContent>
       </Card>
 
+
+      </>}
 
       {/* Mobile apps (pre-release) */}
       <Card>

@@ -1,0 +1,71 @@
+import {PGlite} from "@electric-sql/pglite";
+import fs from "node:fs/promises";
+import assert from "node:assert/strict";
+const db = new PGlite();
+const ids = {owner:"00000000-0000-0000-0000-000000000001", member:"00000000-0000-0000-0000-000000000002", other:"00000000-0000-0000-0000-000000000003", free:"00000000-0000-0000-0000-000000000004", unverified:"00000000-0000-0000-0000-000000000005"};
+await db.exec(`
+create role anon; create role authenticated; create role service_role bypassrls;
+create schema auth; grant usage on schema auth to authenticated, anon;
+create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+create type public.subscription_plan as enum ('free','basic','pro','unlimited');
+create table public.subscriptions(user_id uuid primary key references auth.users(id), plan subscription_plan, recipe_limit int, is_active boolean);
+alter table public.subscriptions enable row level security;
+grant select,insert,update,delete on public.subscriptions to authenticated;
+grant all on public.subscriptions to service_role;
+create policy "Users can insert own subscription" on public.subscriptions for insert to authenticated with check (auth.uid()=user_id);
+create policy "Users can update own subscription" on public.subscriptions for update to authenticated using (auth.uid()=user_id);
+create policy "Users can view own subscription" on public.subscriptions for select to authenticated using (auth.uid()=user_id);
+`);
+for(const [name,id] of Object.entries(ids)){
+ await db.query("insert into auth.users values ($1,$2,$3)",[id,name+"@example.test",name==="unverified"?null:new Date()]);
+ await db.query("insert into public.subscriptions values ($1,$2,$3,true)",[id,name==="owner"?"pro":"free",name==="owner"?500:25]);
+}
+await db.exec(await fs.readFile(new URL("../../migrations/20261222215502_household_access_foundation.sql", import.meta.url),"utf8"));
+async function role(name,role="authenticated"){await db.exec("reset role");await db.query("select set_config('request.jwt.claim.sub',$1,false)",[name?ids[name]:""]);await db.exec("set role "+role);}
+async function scalar(sql,params=[]){const r=await db.query(sql,params);return Object.values(r.rows[0])[0]}
+
+await db.exec(await fs.readFile(new URL("../../migrations/20261111115017_clipparse_video_import_limits.sql", import.meta.url),"utf8"));
+await db.exec(await fs.readFile(new URL("../../migrations/20261223140000_household_video_allowance.sql", import.meta.url),"utf8"));
+await db.query("insert into household_private.members(owner_id,member_id) values ($1,$2)",[ids.owner,ids.member]);
+await db.exec("update public.video_import_settings set per_minute=3, per_day=2, monthly_credit_cap=100000");
+const reserve = (who, request = crypto.randomUUID()) => scalar("select public.reserve_household_video_import($1,$2)",[ids[who],request]);
+const finish = request => scalar("select public.finish_video_import($1)",[request]);
+await role("member");
+await assert.rejects(reserve("owner"),/permission denied/i);
+await role(null,"anon");
+await assert.rejects(reserve("owner"),/permission denied/i);
+console.log("PASS quota reservation cannot be called by client roles");
+await role(null,"service_role");
+const r1 = crypto.randomUUID(), r2 = crypto.randomUUID();
+assert.equal((await reserve("member",r1)).allowed,true);
+assert.equal((await reserve("owner")).code,"in_progress");
+let row=(await db.query("select user_id,actor_id from public.video_import_attempts where request_id=$1",[r1])).rows[0];
+assert.deepEqual(row,{user_id:ids.owner,actor_id:ids.member});
+await finish(r1);
+assert.equal((await reserve("owner",r2)).allowed,true);
+await finish(r2);
+assert.equal((await reserve("member")).code,"daily_limit");
+assert.equal((await reserve("other")).allowed,true);
+console.log("PASS household shares concurrency and daily limits; unrelated accounts remain separate; actor is retained");
+await db.exec("update public.subscriptions set is_active=false where user_id='"+ids.owner+"'");
+const r3=crypto.randomUUID();
+assert.equal((await reserve("member",r3)).allowed,true);
+row=(await db.query("select user_id,actor_id from public.video_import_attempts where request_id=$1",[r3])).rows[0];
+assert.deepEqual(row,{user_id:ids.member,actor_id:ids.member});
+await finish(r3);
+await db.exec("update public.subscriptions set is_active=true where user_id='"+ids.owner+"'");
+assert.equal((await reserve("member")).code,"daily_limit");
+await role("owner");
+await db.query("select public.household_leave_or_remove()");
+await role(null,"service_role");
+const r4=crypto.randomUUID();
+assert.equal((await reserve("member",r4)).allowed,true);
+await finish(r4);
+console.log("PASS lapse and membership removal restore personal allowance; reactivation restores shared allowance");
+await db.exec("update public.video_import_settings set monthly_credit_cap=0");
+assert.equal((await reserve("free")).code,"quota_exceeded");
+await db.exec("update public.video_import_settings set enabled=false");
+assert.equal((await reserve("free")).code,"unavailable");
+console.log("PASS global credit cap and kill switch remain enforced");
+await db.close();

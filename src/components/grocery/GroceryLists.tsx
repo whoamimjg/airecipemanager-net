@@ -21,12 +21,12 @@ const titles = { create: "New list", rename: "Rename list", delete: "Delete list
 const fresh = { staleTime: 0, refetchOnWindowFocus: true };
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-export default function GroceryLists({ userId, children }: { userId: string; children: ReactNode }) {
+export default function GroceryLists({ userId, scopeKey, children }: { userId: string; scopeKey: string; children: ReactNode }) {
   const cache = useQueryClient();
   const [selected, select] = useState("");
   const [dialog, open] = useState<{action: Action; item?: Item}>();
-  const listsKey = ["grocery-lists", userId];
-  const itemsKey = ["named-list-items", userId];
+  const listsKey = ["grocery-lists", scopeKey];
+  const itemsKey = ["named-list-items", scopeKey];
   const lists = useQuery({
     ...fresh, queryKey: listsKey, queryFn: async () => {
       const { data, error } = await supabase.from("grocery_lists").select("*")
@@ -114,7 +114,7 @@ export default function GroceryLists({ userId, children }: { userId: string; chi
     {(lists.isError || items.isError) && <p role="alert">Unable to load saved lists. <Button variant="link" onClick={() => {
       void lists.refetch(); if (lists.data?.length) void items.refetch();
     }}>Retry</Button></p>}
-    {current ? <NamedList key={current.id} list={current} items={(items.data ?? []).filter(r => r.list_id === selected)}
+    {current ? <NamedList key={current.id} list={current} scopeKey={scopeKey} items={(items.data ?? []).filter(r => r.list_id === selected)}
       loading={items.isPending || items.isError} open={open}/> : children}
     <Dialog open={!!dialog} onOpenChange={visible => { if (!visible && !save.isPending) { open(undefined); save.reset(); } }}>
       {action && <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-2xl w-[94vw] sm:max-w-md">
@@ -165,13 +165,13 @@ export default function GroceryLists({ userId, children }: { userId: string; chi
   </div>;
 }
 
-function NamedList({list, items, loading, open}: {
-  list: List; items: Item[]; loading: boolean; open: (dialog: {action: Action; item?: Item}) => void
+function NamedList({list, items, loading, open, scopeKey}: {
+  list: List; scopeKey: string; items: Item[]; loading: boolean; open: (dialog: {action: Action; item?: Item}) => void
 }) {
   const cache = useQueryClient();
   const aisles = useCategories(items);
   const pantry = useQuery({
-    ...fresh, queryKey: ["named-list-pantry", list.user_id], queryFn: async () => {
+    ...fresh, queryKey: ["named-list-pantry", scopeKey], queryFn: async () => {
       const {data, error} = await supabase.from("inventory_items").select("name").eq("user_id", list.user_id);
       if (error) throw error;
       return data;
@@ -182,7 +182,7 @@ function NamedList({list, items, loading, open}: {
       await supabase.from("grocery_list_items").update({is_checked: !row.is_checked})
         .eq("user_id", list.user_id).eq("list_id", list.id).eq("id", row.id).select("id").single().throwOnError();
     },
-    onSuccess: () => cache.invalidateQueries({ queryKey: ["named-list-items", list.user_id] }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["named-list-items", scopeKey] }),
     onError: () => toast({title:"Could not update item", variant:"destructive"}),
   });
   const sections = new Map<string, Item[]>(STORE_CATEGORIES.map(name => [name, []]));

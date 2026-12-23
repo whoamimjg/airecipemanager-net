@@ -14,7 +14,7 @@ export function planLimitMessage(error: unknown): string | null {
 }
 
 /** The web-facing version: the limit, plus where to do something about it. */
-export function recipeSaveErrorMessage(error: unknown, fallback = "Failed to save recipe"): string {
+export function recipeSaveErrorMessage(error: unknown, fallback = "Failed to save recipe", canUpgrade = true): string {
   const limit = planLimitMessage(error);
-  return limit ? `${limit} Upgrade your plan in Settings to add more.` : fallback;
+  return limit ? `${limit} ${canUpgrade ? "Upgrade your plan in Settings to add more." : "Ask the household owner to manage the plan or remove a recipe."}` : fallback;
 }

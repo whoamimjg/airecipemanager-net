@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
+import { useContentScope } from "@/contexts/ContentScopeContext";
+import { useShoppingPreferences, useSaveShoppingPreferences } from "@/hooks/useShoppingPreferences";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -51,53 +52,47 @@ type SavedList = {
  * server hands to the agent; the live list on screen is untouched.
  */
 const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: Props) => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [saved, setSaved] = useState<SavedList | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"url" | "prompt" | "list" | null>(null);
   const savedForOpen = useRef(false);
 
-  const { data: profile } = useQuery({
-    queryKey: ["profile", user?.id],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("profiles").select("*").eq("user_id", user!.id).maybeSingle();
-      if (error) throw error;
-      return data;
-    },
-    enabled: !!user,
-  });
-  const preferredStore = (profile as { preferred_store?: string | null } | null)?.preferred_store ?? null;
-  const zip = (profile as { zip_code?: string | null } | null)?.zip_code ?? null;
+  const preferences = useShoppingPreferences();
+  const savePreferences = useSaveShoppingPreferences();
+  const preferredStore = preferences.data?.preferred_store ?? null;
+  const zip = preferences.data?.zip_code ?? null;
   const store = storeById(preferredStore);
 
   // Latest saved list, polled while the dialog is open so an agent's report
   // shows up without a refresh.
   const { data: latest } = useQuery({
-    queryKey: ["shopping-list-latest", user?.id],
+    queryKey: ["shopping-list-latest", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("shopping_lists")
         .select("id, store, item_count, status, created_at, result")
-        .eq("user_id", user!.id)
+        .eq("user_id", requireOwner())
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
       if (error) throw error;
       return (data as SavedList | null) ?? null;
     },
-    enabled: !!user && open,
+    enabled: !!ownerId && open,
     refetchInterval: open ? 15_000 : false,
   });
 
   const saveSnapshot = async (storeId: string | null) => {
-    if (!user || items.length === 0) return;
+    if (!ownerId || !preferences.isSuccess || items.length === 0) return;
     setSaving(true);
     try {
       const { data, error } = await supabase
         .from("shopping_lists")
         .insert({
-          user_id: user.id,
+          user_id: requireOwner(),
           store: storeId,
           zip_code: zip,
           range_label: rangeLabel,
@@ -135,22 +130,20 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
       setSaved(null);
       return;
     }
-    if (savedForOpen.current || !user || profile === undefined) return;
+    if (savedForOpen.current || !ownerId || !preferences.isSuccess) return;
     savedForOpen.current = true;
     void saveSnapshot(preferredStore);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user, profile]);
+  }, [open, ownerId, preferences.isSuccess, preferredStore]);
 
   const changeStore = async (id: string) => {
-    if (!user) return;
-    const { error } = await supabase.from("profiles").update({ preferred_store: id } as never).eq("user_id", user.id);
-    if (error) {
-      toast({ title: "Couldn't save store", description: error.message, variant: "destructive" });
-      return;
+    if (!ownerId || !preferences.isSuccess || savePreferences.isPending) return;
+    try {
+      await savePreferences.mutateAsync({ preferred_store: id });
+      await saveSnapshot(id);
+    } catch {
+      toast({ title: "Couldn't save store", description: "Please check your household access and retry.", variant: "destructive" });
     }
-    queryClient.invalidateQueries({ queryKey: ["profile"] });
-    // Re-save so the agent sees the store the user just picked.
-    await saveSnapshot(id);
   };
 
   const copy = async (what: "url" | "prompt" | "list", value: string) => {
@@ -188,7 +181,8 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
         {/* Store */}
         <div className="space-y-1.5">
           <Label htmlFor="shop-store">Preferred store</Label>
-          <Select value={preferredStore ?? ""} onValueChange={changeStore}>
+          {preferences.isError && <p role="alert" className="text-sm">Shopping preferences unavailable. <Button variant="link" onClick={() => preferences.refetch()}>Retry</Button></p>}
+          <Select value={preferredStore ?? ""} onValueChange={changeStore} disabled={!preferences.isSuccess || savePreferences.isPending}>
             <SelectTrigger id="shop-store" className="h-9">
               <SelectValue placeholder="Choose where you shop" />
             </SelectTrigger>

@@ -1,0 +1,65 @@
+import {PGlite} from "@electric-sql/pglite";
+import fs from "node:fs/promises";
+import assert from "node:assert/strict";
+const db = new PGlite();
+const ids = {owner:"00000000-0000-0000-0000-000000000001", member:"00000000-0000-0000-0000-000000000002", other:"00000000-0000-0000-0000-000000000003", free:"00000000-0000-0000-0000-000000000004", unverified:"00000000-0000-0000-0000-000000000005"};
+await db.exec(`
+create role anon; create role authenticated; create role service_role bypassrls;
+create schema auth; grant usage on schema auth to authenticated, anon;
+create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+create type public.subscription_plan as enum ('free','basic','pro','unlimited');
+create table public.subscriptions(user_id uuid primary key references auth.users(id), plan subscription_plan, recipe_limit int, is_active boolean);
+alter table public.subscriptions enable row level security;
+grant select,insert,update,delete on public.subscriptions to authenticated;
+grant all on public.subscriptions to service_role;
+create policy "Users can insert own subscription" on public.subscriptions for insert to authenticated with check (auth.uid()=user_id);
+create policy "Users can update own subscription" on public.subscriptions for update to authenticated using (auth.uid()=user_id);
+create policy "Users can view own subscription" on public.subscriptions for select to authenticated using (auth.uid()=user_id);
+`);
+for(const [name,id] of Object.entries(ids)){
+ await db.query("insert into auth.users values ($1,$2,$3)",[id,name+"@example.test",name==="unverified"?null:new Date()]);
+ await db.query("insert into public.subscriptions values ($1,$2,$3,true)",[id,name==="owner"?"pro":"free",name==="owner"?500:25]);
+}
+await db.exec(await fs.readFile(new URL("../../migrations/20261222215502_household_access_foundation.sql", import.meta.url),"utf8"));
+async function role(name,role="authenticated"){await db.exec("reset role");await db.query("select set_config('request.jwt.claim.sub',$1,false)",[name?ids[name]:""]);await db.exec("set role "+role);}
+async function scalar(sql,params=[]){const r=await db.query(sql,params);return Object.values(r.rows[0])[0]}
+await role("free");
+await assert.rejects(db.query("select public.household_create_invite('other@example.test')"),/paid plan/i);
+await assert.rejects(db.query("update public.subscriptions set plan='pro' where user_id=auth.uid()"),/permission denied/i);
+await assert.rejects(db.query("select * from household_private.members"),/permission denied/i);
+console.log("PASS free accounts cannot invite or self-upgrade; private tables inaccessible");
+await role(null,"anon");await assert.rejects(db.query("select public.household_state()"),/permission denied/i);
+console.log("PASS anonymous callers denied");
+await role("owner");
+const token=await scalar("select public.household_create_invite('member@example.test')");
+assert.match(token,/^[0-9a-f]{64}$/);
+await assert.rejects(db.query("select public.household_create_invite('other@example.test')"),/five minutes/i);
+await role("other");await assert.rejects(db.query("select public.household_accept_invite($1)",[token]),/invalid or expired/i);
+await role("unverified");await assert.rejects(db.query("select public.household_accept_invite($1)",[token]),/invalid or expired/i);
+await role("member");assert.equal(await scalar("select public.household_accept_invite($1)",[token]),ids.owner);
+await assert.rejects(db.query("select public.household_accept_invite($1)",[token]),/invalid or expired/i);
+assert.equal(await scalar("select public.household_data_owner()"),ids.owner);
+let state=await scalar("select public.household_state()");
+assert.equal(state.role,"member");assert.equal(state.plan,"pro");assert.equal(state.recipe_limit,500);
+await assert.rejects(db.query("select public.household_create_invite('other@example.test')"),/paid plan/i);
+assert.equal(await scalar("select count(*) from public.subscriptions where user_id=$1",[ids.owner]),0);
+console.log("PASS verified matching recipient accepts once; member sees shared plan but not owner's subscription row");
+await role("owner");await assert.rejects(db.query("select public.household_create_invite('other@example.test')"),/already belongs/i);
+state=await scalar("select public.household_state()");assert.equal(state.member_email,"member@example.test");
+await db.exec("reset role");await db.exec("set role service_role");await db.query("update public.subscriptions set is_active=false where user_id=$1",[ids.owner]);await role("member");
+assert.equal(await scalar("select public.household_data_owner()"),ids.member);
+await db.exec("reset role");await db.exec("set role service_role");await db.query("update public.subscriptions set is_active=true where user_id=$1",[ids.owner]);await role("member");
+assert.equal(await scalar("select public.household_data_owner()"),ids.owner);
+await role("owner");await db.query("select public.household_leave_or_remove()");await role("member");assert.equal(await scalar("select public.household_data_owner()"),ids.member);
+console.log("PASS one-member limit, lapse suspends access, reactivation and removal work");
+await db.exec("reset role");await db.query("update household_private.invites set issued_at=now()-interval '10 minutes' where owner_id=$1",[ids.owner]);
+await role("owner");const token2=await scalar("select public.household_create_invite('other@example.test')");await db.query("select public.household_cancel_invite()");await role("other");await assert.rejects(db.query("select public.household_accept_invite($1)",[token2]),/invalid or expired/i);
+console.log("PASS revoked invitations cannot be accepted");
+await db.exec("reset role");await db.query("update household_private.invites set issued_at=now()-interval '10 minutes' where owner_id=$1",[ids.owner]);
+await role("owner");const unverifiedToken=await scalar("select public.household_create_invite('unverified@example.test')");
+await role("unverified");await assert.rejects(db.query("select public.household_accept_invite($1)",[unverifiedToken]),/invalid or expired/i);
+await db.exec("reset role");await db.query("update auth.users set email_confirmed_at=now() where id=$1",[ids.unverified]);await db.query("update household_private.invites set expires_at=now()-interval '1 minute' where owner_id=$1",[ids.owner]);
+await role("unverified");await assert.rejects(db.query("select public.household_accept_invite($1)",[unverifiedToken]),/invalid or expired/i);
+console.log("PASS unverified addresses and expired invitations are rejected");
+await db.close();

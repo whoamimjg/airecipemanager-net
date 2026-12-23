@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ContentScopeProvider } from "@/contexts/ContentScopeContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
@@ -31,6 +32,7 @@ import Privacy from "./pages/Privacy";
 import DeleteAccount from "./pages/DeleteAccount";
 import OAuthConsent from "./pages/OAuthConsent";
 import HumanCheck from "./pages/HumanCheck";
+import HouseholdJoin from "./pages/HouseholdJoin";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,6 +51,7 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AuthProvider>
+          <ContentScopeProvider>
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/auth" element={<Auth />} />
@@ -77,8 +80,10 @@ const App = () => (
             <Route path="/delete-account" element={<DeleteAccount />} />
             <Route path="/oauth/consent" element={<OAuthConsent />} />
             <Route path="/human-check" element={<HumanCheck />} />
+            <Route path="/household/join" element={<HouseholdJoin />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </ContentScopeProvider>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>

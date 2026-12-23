@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { Navigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import BudgetReport from "@/components/budget/BudgetReport";
 import AccountSettings from "@/components/account/AccountSettings";
 import BetaAppsCard from "@/components/BetaAppsCard";
 
-const Dashboard = () => {
+const DashboardContent = () => {
   const { user, loading, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState("recipes");
 
@@ -144,6 +145,15 @@ const Dashboard = () => {
       </div>
     </div>
   );
+};
+
+const Dashboard = () => {
+  const { user, loading, signOut } = useAuth();
+  const { ownerId, scopeKey, pending, retry } = useContentScope();
+  if (loading || pending) return <div className="flex min-h-screen items-center justify-center bg-background"><ChefHat className="h-8 w-8 animate-pulse text-primary" aria-label="Loading account" /></div>;
+  if (!user) return <Navigate to="/auth" replace />;
+  if (!ownerId) return <div className="flex min-h-screen items-center justify-center p-4"><div className="space-y-3 text-center"><p role="alert">Household access could not be verified.</p><Button onClick={retry}>Try again</Button><Button variant="ghost" onClick={signOut}>Sign out</Button></div></div>;
+  return <DashboardContent key={scopeKey} />;
 };
 
 export default Dashboard;
