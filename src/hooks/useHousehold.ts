@@ -9,7 +9,9 @@ export function useHousehold() {
     queryKey: ["household", user?.id],
     enabled: HOUSEHOLD_ENABLED && !!user,
     staleTime: 0,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
+    refetchInterval: 15_000,
+    refetchOnReconnect: "always",
     queryFn: async () => {
       const { data, error } = await supabase.rpc("household_state");
       if (error) throw error;
