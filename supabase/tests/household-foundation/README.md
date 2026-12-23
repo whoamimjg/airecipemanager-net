@@ -1,6 +1,6 @@
 # Household sharing — staged foundation
 
-**Do not merge/deploy this branch as a complete feature yet.** The invitation and membership foundation is intentionally separated from shared-data authorization and client rollout. No existing content policies are broadened, and the join URL is not wired until the application integration is ready.
+**Do not merge/deploy this branch as a complete feature yet.** The draft includes the invitation and membership foundation, a gated web invitation UI, and a separate shared-content authorization migration. The feature flag remains off; neither migration has been applied to production.
 
 ## Product decisions
 - One additional household member for an active Basic, Pro, or Unlimited subscription.
@@ -24,4 +24,10 @@
 6. Verify existing paid entitlements, apply reviewed migrations and deploy the new function only after the join route and shared access policies are ready. Then invite the real member.
 
 ## Isolated SQL regression test
-Run `npm ci && npm test` in this directory. It creates a temporary in-memory PostgreSQL-compatible database with mocked Supabase identity and baseline subscription RLS; it does not touch production. This is a foundation test, not a complete integration test.
+Run `npm ci && npm test` in this directory. It creates a temporary in-memory PostgreSQL-compatible database with mocked Supabase identity and baseline subscription RLS; it does not touch production. The second test file exercises a minimal fixture with the reviewed production policy names, shared table ownership, foreign keys, recipe allowance and storage paths. Neither fixture is a full Supabase staging project. Concurrent insert behavior, real PostgREST relationship resolution and storage API behavior require staging testing.
+
+## Shared-resource authorization phase
+- The allowlist includes recipes, meal plans, inventory items/deletion logs, grocery list items/lists/checks/deletions/overrides, receipt scans/items and shopping lists. Only the active effective owner is accessible through RLS. Member's previous content is retained and becomes visible again on leaving or lapse.
+- Existing permissions are preserved for append-only inventory deletion logs and receipt scans (no update policy). Three composite foreign keys prevent references to other accounts' parent rows. The prior parent relationship names remain unchanged. The recipe allowance trigger uses a transaction lock per account to coordinate inserts under the normal READ COMMITTED isolation level.
+- The existing public image read policy is unchanged; only image writes are scoped. Profiles (including private calendar token), billing, subscription and avatars are never made shared by the new policies.
+- A read-only production schema preflight confirmed no cross-account reference mismatches. Recheck schema drift and constraints before deployment. Existing Edge Functions bypassing RLS through service role must be separately reviewed and updated. Do not apply the migration before data-scope and entitlement changes are ready in supported clients.
