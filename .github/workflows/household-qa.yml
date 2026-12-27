@@ -5,6 +5,15 @@ on:
 permissions:
   contents: read
 jobs:
+  concurrent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test simultaneous household writes in a disposable PostgreSQL server
+        run: bash supabase/tests/household-foundation/test-concurrency.sh
   isolated:
     runs-on: ubuntu-latest
     timeout-minutes: 10

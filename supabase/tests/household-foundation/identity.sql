@@ -1,0 +1,12 @@
+create role anon; create role authenticated; create role service_role bypassrls;
+create schema auth; grant usage on schema auth to authenticated, anon;
+create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+create type public.subscription_plan as enum ('free','basic','pro','unlimited');
+create table public.subscriptions(user_id uuid primary key references auth.users(id), plan subscription_plan, recipe_limit int, is_active boolean);
+alter table public.subscriptions enable row level security;
+grant select,insert,update,delete on public.subscriptions to authenticated;
+grant all on public.subscriptions to service_role;
+create policy "Users can insert own subscription" on public.subscriptions for insert to authenticated with check (auth.uid()=user_id);
+create policy "Users can update own subscription" on public.subscriptions for update to authenticated using (auth.uid()=user_id);
+create policy "Users can view own subscription" on public.subscriptions for select to authenticated using (auth.uid()=user_id);
