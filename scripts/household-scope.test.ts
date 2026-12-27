@@ -13,7 +13,7 @@ describe('Edge household scope', () => {
     expect(parseHouseholdScope('member', { ...paidMember, paid: false, plan: 'free', data_owner_id: 'member' }).dataOwnerId).toBe('member');
   });
   it.each([null, {}, { ...paidMember, data_owner_id: 'stranger' }, { ...paidMember, paid: 'true' },
-    { ...paidMember, plan: 'free' }, { ...paidMember, paid: false }, { ...paidMember, role: 'owner' }])('rejects invalid scope %j', scope => {
+    { ...paidMember, plan: 'free' }, { ...paidMember, plan: ['pro'] }, { ...paidMember, paid: false }, { ...paidMember, role: 'owner' }])('rejects invalid scope %j', scope => {
       expect(() => parseHouseholdScope('member', scope)).toThrow();
     });
   it('fails closed on RPC errors', async () => {

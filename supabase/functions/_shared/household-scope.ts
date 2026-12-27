@@ -20,7 +20,7 @@ export function parseHouseholdScope(actorId: string, value: unknown): HouseholdS
       typeof ownerId !== "string" || !ownerId ||
       typeof dataOwnerId !== "string" || !dataOwnerId ||
       typeof paid !== "boolean" ||
-      (paid && !["basic", "pro", "unlimited"].includes(String(v.plan))) ||
+      (paid && (typeof v.plan !== "string" || !["basic", "pro", "unlimited"].includes(v.plan))) ||
       (role === "owner" ? ownerId !== actorId : ownerId === actorId) ||
       dataOwnerId !== (role === "member" && paid ? ownerId : actorId)) {
     throw new Error("Household scope unavailable");

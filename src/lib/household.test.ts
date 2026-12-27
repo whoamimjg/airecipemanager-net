@@ -21,6 +21,13 @@ describe("household state and billing", () => {
   it("allows owner billing even on the free plan", () => {
     expect(mayManageHouseholdBilling(true, parseHouseholdState({ ...response, paid: false, plan: "free" }))).toBe(true);
   });
+  it("rejects incomplete identities, unrecognized paid plans and private fields on member responses", () => {
+    for (const patch of [
+      { owner_id: " " }, { data_owner_id: "" }, { plan: "free" }, { plan: "unknown" },
+      { recipe_limit: NaN }, { role: "member", pending_email: "other@example.test" },
+      { role: "member", member_email: "guest@example.test" }, { role: "member", invite_expires_at: "today" },
+    ]) expect(() => parseHouseholdState({ ...response, ...patch })).toThrow();
+  });
   it("disallows member billing whether active or lapsed", () => {
     for (const paid of [true, false]) {
       expect(mayManageHouseholdBilling(true, parseHouseholdState({ ...response, role: "member", paid }))).toBe(false);

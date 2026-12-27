@@ -15,13 +15,16 @@ export type HouseholdState = {
 };
 
 export function parseHouseholdState(value: unknown): HouseholdState {
-  if (!value || typeof value !== "object") throw new Error("Invalid household response");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid household response");
   const s = value as Record<string, unknown>;
   const nullableString = (v: unknown) => v === null || typeof v === "string";
   if ((s.role !== "owner" && s.role !== "member") ||
-      typeof s.owner_id !== "string" || typeof s.data_owner_id !== "string" ||
+      typeof s.owner_id !== "string" || !s.owner_id.trim() ||
+      typeof s.data_owner_id !== "string" || !s.data_owner_id.trim() ||
       typeof s.paid !== "boolean" || typeof s.plan !== "string" ||
-      typeof s.recipe_limit !== "number" ||
+      (s.paid && !["basic", "pro", "unlimited"].includes(s.plan)) ||
+      typeof s.recipe_limit !== "number" || !Number.isSafeInteger(s.recipe_limit) ||
+      (s.role === "member" && (s.member_email !== null || s.pending_email !== null || s.invite_expires_at !== null)) ||
       !nullableString(s.member_email) || !nullableString(s.pending_email) ||
       !nullableString(s.invite_expires_at)) throw new Error("Invalid household response");
   return value as HouseholdState;

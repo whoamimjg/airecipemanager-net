@@ -30,6 +30,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npm test
+          node test-invite-flow.mjs
       - run: npm ci --ignore-scripts --no-audit --legacy-peer-deps
       - name: Run household and video tests
         run: npm test -- household content-scope shopping-preferences video-extraction
