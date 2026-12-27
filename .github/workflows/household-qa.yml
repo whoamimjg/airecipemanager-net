@@ -1,0 +1,33 @@
+name: Household integration checks
+on:
+  push:
+    branches: [feature/household-sharing-foundation]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Run isolated SQL fixtures
+        working-directory: supabase/tests/household-foundation
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm test
+      - run: npm ci --ignore-scripts --no-audit --legacy-peer-deps
+      - name: Run household and video tests
+        run: npm test -- household content-scope shopping-preferences video-extraction
+      - name: Build website against an offline endpoint
+        env:
+          VITE_SUPABASE_URL: https://household.example.invalid
+          VITE_SUPABASE_PUBLISHABLE_KEY: test-only
+          VITE_SUPABASE_PROJECT_ID: test-only
+          VITE_HOUSEHOLD_SHARING_ENABLED: 'true'
+        run: npm run build
