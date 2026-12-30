@@ -9,6 +9,7 @@ const BASE = "https://airecipemanager.com";
 export default async function handler(_req: any, res: any) {
   const staticUrls = [
     { loc: "/", priority: "1.0", changefreq: "weekly" },
+    { loc: "/chrome-extension", priority: "0.8", changefreq: "monthly" },
     { loc: "/blog", priority: "0.8", changefreq: "daily" },
     { loc: "/recipes", priority: "0.8", changefreq: "weekly" },
     { loc: "/terms", priority: "0.3", changefreq: "yearly" },
