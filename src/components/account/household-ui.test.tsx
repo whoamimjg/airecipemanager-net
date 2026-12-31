@@ -1,5 +1,6 @@
-import { beforeEach, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import HouseholdSettings from "./HouseholdSettings";
@@ -18,14 +19,26 @@ vi.mock("@/lib/household", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/household")>(), HOUSEHOLD_ENABLED: true,
 }));
 
+let root: Root;
+let host: HTMLDivElement;
 beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
   sessionStorage.clear();
   vi.resetAllMocks();
   mocks.auth.mockReturnValue({ loading: false, user: null });
 });
 
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
 function show(element: React.ReactNode) {
-  render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>{element}</QueryClientProvider></MemoryRouter>);
+  act(() => root.render(<MemoryRouter><QueryClientProvider client={new QueryClient()}>{element}</QueryClientProvider></MemoryRouter>));
 }
 function settings(fields: Partial<HouseholdState>) {
   const data: HouseholdState = {
@@ -37,28 +50,36 @@ function settings(fields: Partial<HouseholdState>) {
 }
 it.each([false, undefined])("hides household controls for unenrolled accounts (%s)", flag => {
   settings({ pilot_enabled: flag });
-  expect(screen.queryByText("Manage Household")).toBeNull();
+  expect(host.querySelector("#household")).toBeNull();
 });
 it("lets the enrolled owner send to a single email address", async () => {
   mocks.invoke.mockResolvedValue({data:{ok:true},error:null});
   settings({ pilot_enabled: true });
-  const input = screen.getByLabelText("Approved member email");
-  fireEvent.change(input, {target:{value:"guest@example.test"}});
-  fireEvent.click(screen.getByRole("button", {name:"Send invitation"}));
-  await waitFor(() => expect(input).toHaveValue(""));
+  const input = host.querySelector<HTMLInputElement>("#household-email")!;
+  const submit = host.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  expect(submit.disabled).toBe(true);
+  act(() => {
+    // Use the native setter so React sees a user edit on the input event.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "guest@example.test");
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+  });
+  expect(submit.disabled).toBe(false);
+  await act(async () => submit.click());
+  expect(input.value).toBe("");
   expect(mocks.invoke).toHaveBeenCalledWith("household-invite", {body:{email:"guest@example.test"}});
 });
 it("shows the member who controls billing and no invitation form", () => {
   settings({ pilot_enabled:true, role:"member" });
-  expect(screen.getByText(/Only the account owner manages billing/)).toBeInTheDocument();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.getByRole("button",{name:/Leave household/i})).toBeInTheDocument();
+  expect(host.textContent).toContain("Only the account owner manages billing");
+  expect(host.querySelector("input")).toBeNull();
+  expect(host.textContent).toContain("Leave household");
 });
 it("offers email signup and sign-in without putting the token in either URL", () => {
   sessionStorage.setItem(HOUSEHOLD_INVITE_KEY, "a".repeat(64));
   show(<HouseholdJoin />);
-  expect(screen.getByText("Sign in with email")).toHaveAttribute("href","/auth?next=%2Fhousehold%2Fjoin");
-  expect(screen.getByText("Create an account with email")).toHaveAttribute("href","/auth?next=%2Fhousehold%2Fjoin&mode=signup");
+  const links = Array.from(host.querySelectorAll("a"), a => a.getAttribute("href"));
+  expect(links).toContain("/auth?next=%2Fhousehold%2Fjoin");
+  expect(links).toContain("/auth?next=%2Fhousehold%2Fjoin&mode=signup");
 });
 it("keeps the link available for switching accounts when the address does not match", async () => {
   const token = "b".repeat(64);
@@ -66,9 +87,10 @@ it("keeps the link available for switching accounts when the address does not ma
   mocks.auth.mockReturnValue({loading:false, user:{email:"wrong@example.test"}});
   mocks.rpc.mockResolvedValue({error:{message:"private database detail"}});
   show(<HouseholdJoin />);
-  fireEvent.click(screen.getByText("Accept invitation"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/does not match your verified email/);
-  expect(screen.queryByText(/private database detail/)).toBeNull();
+  const accept = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Accept invitation")!;
+  await act(async () => accept.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("does not match your verified email");
+  expect(host.textContent).not.toContain("private database detail");
   expect(mocks.rpc).toHaveBeenCalledWith("household_accept_invite", {invite_token:token});
   expect(sessionStorage.getItem(HOUSEHOLD_INVITE_KEY)).toBe(token);
 });
