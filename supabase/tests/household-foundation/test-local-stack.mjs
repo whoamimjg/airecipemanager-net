@@ -42,6 +42,11 @@ async function login(name, plan) {
 }
 const owner = await login("owner", "pro"), member = await login("guest", "free"), other = await login("other", "basic");
 console.log("PASS independent, confirmed password logins");
+assert.equal((await rpc(owner.jwt, "state")).pilot_enabled, true);
+assert.equal((await rpc(other.jwt, "state")).pilot_enabled, false);
+await rpc(other.jwt, "create_invite", {invite_email:member.email}, true);
+await rpc(owner.jwt, "create_invite", {invite_email:other.email}, true);
+console.log("PASS invitation restricted to approved owner and email");
 const site = "https://preview.example.test";
 let invitation;
 const result = await handleHouseholdInvite(new Request(site, {

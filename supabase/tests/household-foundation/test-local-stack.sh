@@ -21,6 +21,20 @@ SQL
 } > supabase/migrations/00000000000000_test_fixture.sql
 cp "$here"/../../migrations/20261111115017_clipparse_video_import_limits.sql supabase/migrations/
 cp "$here"/../../migrations/2026122*_household_*.sql supabase/migrations/
+# Fixture-only enrollment is confined to the disposable instance.
+cat > supabase/migrations/20261224000000_test_enrollment.sql <<'SQL'
+create function household_private.seed_test_pair() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from auth.users where id = new.user_id and email = 'owner@example.test') then
+    insert into household_private.pilot_owners values (new.user_id, 'guest@example.test');
+  end if;
+  return new;
+end;
+$$;
+create trigger seed_test_pair after insert on public.subscriptions
+  for each row execute function household_private.seed_test_pair();
+SQL
 if ! supabase start -x realtime,studio,imgproxy,edge-runtime,logflare,vector,supavisor,postgres-meta >"$work/start.log" 2>&1; then
   grep -Ei 'error|failed|does not exist|unhealthy|invalid|denied' "$work/start.log" | grep -Eiv 'password|token|secret|key|postgres://' | tail -20 || true
   exit 1

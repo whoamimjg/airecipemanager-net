@@ -17,6 +17,8 @@ export default function HouseholdSettings({ household }: { household: ReturnType
   const state = household.data;
   const member = state?.role === "member";
 
+  if (state?.pilot_enabled !== true) return null;
+
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!state || member || !state.paid || state.member_email || busy) return;
@@ -70,7 +72,7 @@ export default function HouseholdSettings({ household }: { household: ReturnType
     <Card id="household" className="scroll-mt-4">
       <CardHeader>
         <CardTitle className="text-xl flex items-center gap-2"><Users className="h-5 w-5" /> Manage Household</CardTitle>
-        <CardDescription>One additional member is included with every paid plan. Each person uses their own email and password.</CardDescription>
+        <CardDescription>This pilot includes one approved member on your paid plan. Each person signs in separately.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {household.isPending ? (
@@ -99,7 +101,7 @@ export default function HouseholdSettings({ household }: { household: ReturnType
                 {!state.paid && <p className="text-sm text-muted-foreground">An active Basic, Pro or Unlimited plan is required to invite someone.</p>}
                 {state.paid && !state.member_email && (
                   <form onSubmit={invite} className="space-y-3">
-                    <Label htmlFor="household-email">Member's email</Label>
+                    <Label htmlFor="household-email">Approved member email</Label>
                     <Input id="household-email" type="email" required maxLength={254} autoComplete="off" placeholder="name@example.com" value={email} onChange={e => setEmail(e.target.value)} disabled={busy} />
                     {state.pending_email && <p className="text-xs text-muted-foreground">Sending a new invitation replaces the previous one. Please wait five minutes between invitations.</p>}
                     <Button type="submit" disabled={busy || !email.trim()}>{busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Mail className="h-4 w-4 mr-2" />}{state.pending_email ? "Send new invitation" : "Send invitation"}</Button>

@@ -46,4 +46,13 @@ The migration exposes just ZIP code, preferred store, grocery budget, household 
 - Set the Edge Function secret `HOUSEHOLD_APP_ORIGIN` to the exact HTTPS origin of the matching website, with no path or credentials. Point it at the test site on staging. Missing or malformed configuration and mismatched browser origins prevent token creation. Do not deploy the function until the matching join page is available.
 - In this directory, use Node 24 and run `npm ci --ignore-scripts`, `npm test`, and `node test-invite-flow.mjs`. The last test passes a simulated email through the invitation handler, the website's token capture script and the SQL functions. It verifies recipient matching, token reuse protection, a bulk grocery save, private billing and access removal. It never sends email.
 - With Docker available, run `bash test-concurrency.sh`. It runs the migrations on synthetic fixtures inside a disposable network-isolated PostgreSQL 17 container and checks two real transactions racing for the last recipe slot. No connection string is used.
-- These tests do not cover delivery through Resend, a live Auth session, the hosted PostgREST and Storage APIs or native store purchases. Keep production sharing disabled pending staging and device checks.
+- With Docker, Node 24 and Supabase CLI 2.81.3 available, run `bash test-local-stack.sh` on a disposable runner with the local Supabase ports free. It uses a new temporary project, synthetic application tables, the actual household migrations, local password authentication, PostgREST and Storage. Only the mail provider is intercepted in the invitation handler. The runner stops the stack and removes local data on exit.
+- Hosted email confirmation and delivery, real app data schema compatibility, native device sessions, third-party services and store transactions still need verification.
+
+## Account-limited pilot
+
+The private enrollment table starts empty. A database administrator can enroll one approved paid owner's Auth UUID with one approved lowercase, trimmed recipient address in `household_private.pilot_owners`. Keep real identifiers out of code, build settings and logs. Only the owner can issue a matching invitation. The recipient signs in independently and accepts it. The account card requires both the build flag and server enrollment. A disabled UI flag alone does not revoke access.
+
+To end a pilot, delete its enrollment row. Foreign keys remove the pending invitation and membership, leaving recipes and account data intact. The next request uses personal access. A regular member removal leaves the approved pair eligible for re-invitation.
+
+This restriction covers participation. The migrations also change shared table policies, constraints, recipe quotas and subscription grants for the database. Review existing clients and the hosted schema before applying them. Keep the release flags off until live deployment is approved.

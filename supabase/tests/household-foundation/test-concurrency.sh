@@ -25,6 +25,7 @@ member=00000000-0000-0000-0000-000000000002
 sql <<SQL
 INSERT INTO auth.users VALUES
   ('$owner', 'owner@example.test', now()), ('$member', 'member@example.test', now());
+INSERT INTO household_private.pilot_owners VALUES ('$owner', 'member@example.test');
 INSERT INTO public.subscriptions VALUES ('$owner','basic',1,true), ('$member','free',25,true);
 SET ROLE authenticated;
 SET request.jwt.claim.sub = '$owner';

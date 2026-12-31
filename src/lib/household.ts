@@ -3,6 +3,7 @@ export const HOUSEHOLD_JOIN_PATH = "/household/join";
 export const HOUSEHOLD_INVITE_KEY = "arm.household.invite";
 
 export type HouseholdState = {
+  pilot_enabled?: boolean;
   role: "owner" | "member";
   owner_id: string;
   data_owner_id: string;
@@ -19,6 +20,7 @@ export function parseHouseholdState(value: unknown): HouseholdState {
   const s = value as Record<string, unknown>;
   const nullableString = (v: unknown) => v === null || typeof v === "string";
   if ((s.role !== "owner" && s.role !== "member") ||
+      (s.pilot_enabled !== undefined && typeof s.pilot_enabled !== "boolean") ||
       typeof s.owner_id !== "string" || !s.owner_id.trim() ||
       typeof s.data_owner_id !== "string" || !s.data_owner_id.trim() ||
       typeof s.paid !== "boolean" || typeof s.plan !== "string" ||

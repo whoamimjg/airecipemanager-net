@@ -12,6 +12,11 @@ describe("household state and billing", () => {
   it("accepts a complete owner response", () => {
     expect(parseHouseholdState(response).role).toBe("owner");
   });
+  it("only recognizes an explicit boolean pilot enrollment", () => {
+    expect(parseHouseholdState(response).pilot_enabled).toBeUndefined();
+    expect(parseHouseholdState({ ...response, pilot_enabled: true }).pilot_enabled).toBe(true);
+    expect(() => parseHouseholdState({ ...response, pilot_enabled: "false" })).toThrow();
+  });
   it("fails closed on absent or malformed state", () => {
     expect(() => parseHouseholdState(null)).toThrow();
     expect(() => parseHouseholdState({ ...response, role: "admin" })).toThrow();

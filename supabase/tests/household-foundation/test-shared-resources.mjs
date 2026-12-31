@@ -9,6 +9,7 @@ for(const [name,id] of Object.entries(ids)){
  await db.query("insert into public.subscriptions values ($1,$2,$3,true)",[id,name==="owner"?"pro":"free",name==="owner"?500:25]);
 }
 await db.exec(await fs.readFile(new URL("../../migrations/20261222215502_household_access_foundation.sql", import.meta.url),"utf8"));
+await db.query("insert into household_private.pilot_owners values ($1,'member@example.test')",[ids.owner]);
 async function role(name,role="authenticated"){await db.exec("reset role");await db.query("select set_config('request.jwt.claim.sub',$1,false)",[name?ids[name]:""]);await db.exec("set role "+role);}
 async function scalar(sql,params=[]){const r=await db.query(sql,params);return Object.values(r.rows[0])[0]}
 

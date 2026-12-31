@@ -30,6 +30,7 @@ try {
     await db.query("insert into profiles(user_id) values ($1)", [id]);
     await db.query("insert into billing_history(user_id,amount) values ($1,10)", [id]);
   }
+  await db.query("insert into household_private.pilot_owners values ($1,'guest@example.test')", [owner]);
   await signIn(owner);
   let delivered;
   const response = await handleHouseholdInvite(new Request(origin, {

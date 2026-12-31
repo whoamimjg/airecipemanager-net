@@ -6,19 +6,30 @@ begin;
 create schema if not exists household_private;
 revoke all on schema household_private from public, anon, authenticated;
 
-create table household_private.members (
+-- Closed pilot. No client grants or seeded production accounts. Deleting
+-- enrollment removes active membership and outstanding tokens, never content.
+create table household_private.pilot_owners (
   owner_id uuid primary key references auth.users(id) on delete cascade,
+  invited_email text not null check (invited_email = lower(btrim(invited_email)) and invited_email <> ''),
+  unique (owner_id, invited_email)
+);
+alter table household_private.pilot_owners enable row level security;
+
+create table household_private.members (
+  owner_id uuid primary key references household_private.pilot_owners(owner_id) on delete cascade,
   member_id uuid not null unique references auth.users(id) on delete cascade,
   joined_at timestamptz not null default now(),
   constraint household_distinct_users check (owner_id <> member_id)
 );
 create table household_private.invites (
-  owner_id uuid primary key references auth.users(id) on delete cascade,
+  owner_id uuid primary key,
   invited_email text not null,
   token_hash bytea not null unique,
   issued_at timestamptz not null default now(),
   expires_at timestamptz not null,
-  closed_at timestamptz
+  closed_at timestamptz,
+  foreign key (owner_id, invited_email)
+    references household_private.pilot_owners(owner_id, invited_email) on delete cascade
 );
 alter table household_private.members enable row level security;
 alter table household_private.invites enable row level security;
@@ -80,6 +91,7 @@ begin
   select s.plan::text, s.recipe_limit into plan_name, plan_limit
     from public.subscriptions s where s.user_id = owning_id and s.is_active is true;
   return jsonb_build_object(
+    'pilot_enabled', exists (select 1 from household_private.pilot_owners p where p.owner_id = owning_id),
     'role', case when owning_id = actor then 'owner' else 'member' end,
     'owner_id', owning_id,
     'data_owner_id', public.household_data_owner(),
@@ -122,6 +134,10 @@ begin
   end if;
   if exists (select 1 from household_private.invites i where i.owner_id = actor and i.issued_at > now() - interval '5 minutes') then
     raise exception 'Please wait five minutes before issuing another invitation' using errcode = '22023';
+  end if;
+  if not exists (select 1 from household_private.pilot_owners p
+                 where p.owner_id = actor and p.invited_email = normalized_email) then
+    raise exception 'This account and email are not enrolled together in the household pilot' using errcode = '42501';
   end if;
   raw_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
   insert into household_private.invites(owner_id, invited_email, token_hash, issued_at, expires_at, closed_at)
