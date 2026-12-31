@@ -65,7 +65,7 @@ Important:
         "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
       },
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        models: ["google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite"],
         messages: [
           {
             role: "user",

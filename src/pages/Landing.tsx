@@ -83,7 +83,7 @@ const plans = [
 const faqs = [
   {
     q: "Is AI Recipe Manager free?",
-    a: "Yes. Every feature is free, including AI recipes, meal planning, inventory and grocery lists. The free plan saves up to 25 recipes; paid plans raise that limit and nothing else.",
+    a: "Yes. Save up to 25 recipes for free, plan meals, track inventory and make grocery lists. Standard matching in the Chrome extension is free. Paid plans increase recipe storage and include AI product matching.",
   },
   {
     q: "Do I need an account to try it?",
@@ -252,7 +252,7 @@ const Landing = () => {
 
           <div className="mt-12 text-center">
             <Link to={SIGNUP}>
-              <Button size="lg">Try every feature free</Button>
+              <Button size="lg">Try it free</Button>
             </Link>
             <p className="mt-3 text-sm text-muted-foreground">No account needed to try it.</p>
           </div>
@@ -346,11 +346,10 @@ const Landing = () => {
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Pricing</p>
             <h2 className="mt-3 text-3xl font-bold md:text-4xl">
-              Every feature, free. Pay only for more saved recipes.
+              Start with 25 recipes for free.
             </h2>
             <p className="mt-4 text-muted-foreground">
-              Plans change one thing: how many recipes you can keep. Nothing is locked behind a
-              subscription.
+              Paid plans include more recipe storage and optional AI product matching in our <a className="underline" href="/chrome-extension">Chrome extension</a>.
             </p>
           </div>
 
@@ -376,7 +375,7 @@ const Landing = () => {
                   <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden /> {p.recipes}
                 </p>
                 <p className="mt-2 flex items-center gap-2 text-sm">
-                  <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden /> Every feature included
+                  <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden /> {p.key === "free" ? "Standard product matching" : "AI product matching"}
                 </p>
                 <Link to={p.key === "free" ? SIGNUP : signupFor(p.key)} className="mt-6 block">
                   <Button variant={p.popular ? "default" : "outline"} className="w-full">
@@ -437,7 +436,7 @@ const Landing = () => {
         <div className="container mx-auto px-4 text-center">
           <h2 className="text-3xl font-bold md:text-4xl">Ready to simplify your kitchen?</h2>
           <p className="mx-auto mt-4 max-w-xl text-white/80">
-            Start free in minutes. Every feature included, no credit card, and no account needed to
+            Start free in minutes. No credit card, and no account needed to
             look around.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -469,6 +468,7 @@ const Landing = () => {
               <li><a href="#features" className="hover:text-foreground">Features</a></li>
               <li><a href="#pricing" className="hover:text-foreground">Pricing</a></li>
               <li><Link to="/beta" className="hover:text-foreground">Mobile apps</Link></li>
+              <li><a href="/chrome-extension" className="hover:text-foreground">Chrome extension</a></li>
               <li><Link to="/blog" className="hover:text-foreground">Blog</Link></li>
               <li><Link to="/recipes" className="hover:text-foreground">Recipes</Link></li>
             </ul>

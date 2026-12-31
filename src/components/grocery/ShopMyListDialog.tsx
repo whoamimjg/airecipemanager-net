@@ -242,6 +242,20 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
           </div>
         ) : null}
 
+        <div className="space-y-2 rounded-lg border border-border p-4">
+          <p className="flex items-center gap-2 font-medium text-foreground">
+            <ShoppingCart className="h-4 w-4 text-primary" /> Shop my list for Chrome
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Use the Chrome extension on your computer to add matching groceries to your store’s cart.
+            You review the cart and check out.
+          </p>
+          <a href="/chrome-extension" target="_blank" rel="noopener noreferrer"
+            className="inline-flex items-center gap-2 text-sm font-medium text-primary underline">
+            See how it works <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </a>
+        </div>
+
         {/* Claude */}
         <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4">
           <p className="flex items-center gap-2 font-medium text-foreground">

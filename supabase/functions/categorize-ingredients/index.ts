@@ -117,7 +117,7 @@ Respond with ONLY a JSON array of objects with "name", "category" and "common" (
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
+        models: ["google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite"],
         messages: [
           { role: "system", content: "You are a grocery categorization expert. Respond only with valid JSON. Use short category names only, do not repeat the full ingredient text." },
           { role: "user", content: prompt },
