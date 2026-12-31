@@ -43,3 +43,7 @@ verify_jwt = true
 # AI recipe photos: needs a signed-in user (the handler also checks the plan itself).
 [functions.generate-recipe-image]
 verify_jwt = true
+
+# Household invitation sender verifies the caller and uses the membership RPC.
+[functions.household-invite]
+verify_jwt = true

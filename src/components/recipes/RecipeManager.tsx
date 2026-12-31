@@ -1,10 +1,10 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import AddToBlog from "./AddToBlog";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { normalizeRecipeCategory, RECIPE_CATEGORIES } from "@/lib/recipe-categories";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -47,7 +47,7 @@ interface RecipeManagerProps {
 }
 
 const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const [failedImages, setFailedImages] = useState<Record<string, string>>({});
   const [checkedImages, setCheckedImages] = useState<Record<string, string>>({});
@@ -61,32 +61,37 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
   const [showPhotoScan, setShowPhotoScan] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
   const [viewingRecipe, setViewingRecipe] = useState<Recipe | null>(null);
-  const { atLimit, nearLimit, recipeCount, limit, plan, isUnlimited } = useRecipeLimit();
+  const { atLimit, nearLimit, recipeCount, limit, plan, isUnlimited, canUpgrade, ready } = useRecipeLimit();
 
   // The old handler looked for an element with value="account" and clicked it.
   // Radix tab triggers don't render a value attribute, so it found nothing and
   // the Upgrade button silently did nothing. The Dashboard now passes the action.
-  const handleUpgrade = () => onUpgrade?.();
+  const handleUpgrade = () => {
+    if (!canUpgrade) { toast.info("Only the household owner can manage the plan."); return; }
+    onUpgrade?.();
+  };
 
   const tryAddRecipe = (action: () => void) => {
+    if (!ready) { toast.info("Checking your recipe allowance. Please try again."); return; }
     if (atLimit) {
-      toast.error(`Recipe limit reached (${limit}). Upgrade your plan to add more.`);
+      toast.error(`Recipe limit reached (${limit}). ${canUpgrade ? "Upgrade your plan to add more." : "Ask the household owner to manage the plan or remove a recipe."}`);
       return;
     }
     action();
   };
 
   const { data: recipes = [], isLoading } = useQuery({
-    queryKey: ["recipes", user?.id],
+    queryKey: ["recipes", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("recipes")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data as Recipe[];
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const imageSignature = JSON.stringify(recipes.map(r => [r.id, r.image_url?.trim() || ""]));
@@ -149,11 +154,12 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
   };
 
   const { data: lastPlannedMap = {} } = useQuery({
-    queryKey: ["recipe-last-planned", user?.id],
+    queryKey: ["recipe-last-planned", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("meal_plans")
-        .select("recipe_id, date")
+        .select("recipe_id, date").eq("user_id", requireOwner())
         .not("recipe_id", "is", null)
         .order("date", { ascending: false });
       if (error) throw error;
@@ -165,12 +171,12 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
       });
       return map;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const ratingMutation = useMutation({
     mutationFn: async ({ id, rating }: { id: string; rating: number }) => {
-      const { error } = await supabase.from("recipes").update({ rating }).eq("id", id);
+      const { error } = await supabase.from("recipes").update({ rating }).eq("user_id", requireOwner()).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -181,7 +187,7 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("recipes").delete().eq("id", id);
+      const { error } = await supabase.from("recipes").delete().eq("user_id", requireOwner()).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -262,10 +268,10 @@ const RecipeManager = ({ onUpgrade }: RecipeManagerProps = {}) => {
       </div>
 
       {atLimit && (
-        <RecipeLimitBanner recipeCount={recipeCount} limit={limit} plan={plan} type="blocked" onUpgrade={handleUpgrade} />
+        <RecipeLimitBanner recipeCount={recipeCount} limit={limit} plan={plan} type="blocked" onUpgrade={handleUpgrade} canUpgrade={canUpgrade} />
       )}
       {nearLimit && (
-        <RecipeLimitBanner recipeCount={recipeCount} limit={limit} plan={plan} type="warning" onUpgrade={handleUpgrade} />
+        <RecipeLimitBanner recipeCount={recipeCount} limit={limit} plan={plan} type="warning" onUpgrade={handleUpgrade} canUpgrade={canUpgrade} />
       )}
 
       <div className="flex flex-wrap items-center gap-2">

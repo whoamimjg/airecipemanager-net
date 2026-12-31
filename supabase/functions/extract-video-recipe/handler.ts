@@ -84,7 +84,7 @@ export function createHandler(deps: Dependencies) {
       try { body = await readJson(req, 4096); } catch { return fail(400, 'invalid_url'); }
       let url: string;
       try { url = videoUrl(body.url); } catch (e) { return fail(400, (e as Error).message); }
-      const allowance = await rpc('reserve_video_import', { p_user_id: user.id, p_request_id: requestId });
+      const allowance = await rpc('reserve_household_video_import', { p_actor_id: user.id, p_request_id: requestId });
       if (allowance.allowed !== true) {
         const code = typeof allowance.code === 'string' && allowance.code in messages ? allowance.code : 'unavailable';
         return fail(code === 'unavailable' ? 503 : 429, code, typeof allowance.retry_after === 'number' ? allowance.retry_after : undefined);

@@ -1,3 +1,4 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { renderGroceryPrint } from "@/lib/grocery-print";
 import { STORE_CATEGORIES, canonicalCategory, aisleIcons, resolveAisle } from "@/lib/grocery-aisles";
 import { useCategories, foodKey } from "./useAisles";
@@ -6,7 +7,7 @@ import { useState, useMemo, useEffect } from "react";
 import { addDays, format, startOfDay } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
+import { getShoppingPreferences } from "@/hooks/useShoppingPreferences";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -76,7 +77,7 @@ const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryIte
 
 
 const MainList = () => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const today = startOfDay(new Date());
 
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
@@ -109,11 +110,11 @@ const MainList = () => {
 
   // Load persisted overrides so edits survive refresh / re-login
   useQuery({
-    queryKey: ["grocery-overrides", user?.id], staleTime: 0, refetchOnWindowFocus: true,
+    queryKey: ["grocery-overrides", scopeKey], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_overrides")
-        .select("item_key, quantity, unit, category");
+        .select("item_key, quantity, unit, category").eq("user_id", requireOwner());
       if (error) throw error;
       const map: Record<string, { quantity?: string; unit?: string; category?: string }> = {};
       (data || []).forEach((row: any) => {
@@ -126,7 +127,7 @@ const MainList = () => {
       setItemOverrides(map);
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
   const queryClient = useQueryClient();
   const [showAddForm, setShowAddForm] = useState(false);
@@ -199,31 +200,33 @@ const MainList = () => {
 
   // Fetch meal plans in range, with recipe details, in a single joined query.
   const { data: mealPlans = [] } = useQuery({
-    queryKey: ["grocery-meal-plans", queryStart, queryEnd],
+    queryKey: ["grocery-meal-plans", scopeKey, queryStart, queryEnd],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       let q = supabase
         .from("meal_plans")
-        .select("*, recipe:recipes(id, title, ingredients)")
+        .select("*, recipe:recipes(id, title, ingredients)").eq("user_id", requireOwner())
         .gte("date", queryStart);
       if (queryEnd) q = q.lte("date", queryEnd);
       const { data, error } = await q;
       if (error) throw error;
       return data || [];
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   // Fetch inventory
   const { data: inventory = [] } = useQuery({
-    queryKey: ["grocery-inventory"],
+    queryKey: ["grocery-inventory", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("id, name, quantity, unit");
+        .select("id, name, quantity, unit").eq("user_id", requireOwner());
       if (error) throw error;
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   // "Need it" used to delete the covering inventory row to force an ingredient
@@ -310,11 +313,11 @@ const MainList = () => {
 
   // Fetch manually added grocery items from database
   const { data: dbManualItems = [] } = useQuery({
-    queryKey: ["manual-grocery-items", user?.id], staleTime: 0, refetchOnWindowFocus: true,
+    queryKey: ["manual-grocery-items", scopeKey], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_items")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .eq("is_checked", false);
       if (error) throw error;
       return (data || []).map((item: any) => ({
@@ -327,15 +330,15 @@ const MainList = () => {
         dbId: item.id,
       }));
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const { data: dbCheckedManualItems = [] } = useQuery({
-    queryKey: ["checked-grocery-items", user?.id], staleTime: 0, refetchOnWindowFocus: true,
+    queryKey: ["checked-grocery-items", scopeKey], staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("grocery_items")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .eq("is_checked", true);
       if (error) throw error;
       return (data || []).map((item: any) => ({
@@ -348,13 +351,13 @@ const MainList = () => {
         dbId: item.id,
       }));
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const addManualItemMutation = useMutation({
     mutationFn: async (item: { name: string; quantity: string; unit: string; category: string }) => {
       const { error } = await supabase.from("grocery_items").insert({
-        user_id: user!.id,
+        user_id: requireOwner(),
         name: item.name,
         quantity: item.quantity,
         unit: item.unit,
@@ -364,7 +367,7 @@ const MainList = () => {
       // Adding something is an explicit "I want this", so it overrides an earlier
       // removal of the same food — including any recipe amounts that removal hid.
       const key = cleanIngredientName(item.name) || normalizeKey(item.name);
-      await supabase.from("grocery_deleted_keys").delete().eq("user_id", user!.id).eq("item_key", key);
+      await supabase.from("grocery_deleted_keys").delete().eq("user_id", requireOwner()).eq("item_key", key);
       setSessionHidden(prev => {
         if (!prev.has(key)) return prev;
         const next = new Set(prev);
@@ -381,7 +384,8 @@ const MainList = () => {
 
   // Persisted checked keys for recipe-derived items (so checks survive logout / refresh)
   const { data: dbCheckedKeys = [] } = useQuery({
-    queryKey: ["grocery-checked-keys"],
+    queryKey: ["grocery-checked-keys", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       // Only recent checks count. These persist so a shopping trip survives a
       // refresh, but they were never cleared, so a tick from a previous trip
@@ -390,12 +394,12 @@ const MainList = () => {
       const cutoff = new Date(Date.now() - CHECK_TTL_DAYS * 86400_000).toISOString();
       const { data, error } = await supabase
         .from("grocery_checked_keys")
-        .select("item_key, created_at")
+        .select("item_key, created_at").eq("user_id", requireOwner())
         .gte("created_at", cutoff);
       if (error) throw error;
       return (data || []).map((r: any) => ({ key: r.item_key as string, checkedAt: String(r.created_at) }));
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const normalizeKey = (s: string) => s.trim().toLowerCase();
@@ -406,17 +410,18 @@ const MainList = () => {
   // They are NOT a permanent blocklist: the same recency rule as ticks applies,
   // so planning a new meal brings the ingredient back.
   const { data: dbRemovedKeys = [] } = useQuery({
-    queryKey: ["grocery-deleted-keys"],
+    queryKey: ["grocery-deleted-keys", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const cutoff = new Date(Date.now() - CHECK_TTL_DAYS * 86400_000).toISOString();
       const { data, error } = await supabase
         .from("grocery_deleted_keys")
-        .select("item_key, deleted_at")
+        .select("item_key, deleted_at").eq("user_id", requireOwner())
         .gte("deleted_at", cutoff);
       if (error) throw error;
       return (data || []).map((r: any) => ({ key: r.item_key as string, removedAt: String(r.deleted_at) }));
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const removedAtByKey = useMemo(() => {
@@ -447,16 +452,16 @@ const MainList = () => {
   }, [dbCheckedKeys]);
 
   const persistCheckKey = async (key: string, checked: boolean) => {
-    if (!user) return;
+    if (!ownerId) return;
     if (checked) {
       await supabase
         .from("grocery_checked_keys")
-        .upsert({ user_id: user.id, item_key: key }, { onConflict: "user_id,item_key" });
+        .upsert({ user_id: requireOwner(), item_key: key }, { onConflict: "user_id,item_key" });
     } else {
       await supabase
         .from("grocery_checked_keys")
         .delete()
-        .eq("user_id", user.id)
+        .eq("user_id", requireOwner())
         .eq("item_key", key);
     }
   };
@@ -465,7 +470,7 @@ const MainList = () => {
     mutationFn: async ({ name, checked }: { name: string; checked: boolean }) => {
       const { error } = await supabase
         .from("grocery_items")
-        .update({ is_checked: checked })
+        .update({ is_checked: checked }).eq("user_id", requireOwner())
         .in("id", (checked ? dbManualItems : dbCheckedManualItems).filter(row => foodKey(row.name) === name).map(row => row.dbId));
       if (error) throw error;
     },
@@ -480,7 +485,7 @@ const MainList = () => {
     mutationFn: async (name: string) => {
       const { error } = await supabase
         .from("grocery_items")
-        .delete()
+        .delete().eq("user_id", requireOwner())
         .ilike("name", name);
       if (error) throw error;
     },
@@ -495,7 +500,7 @@ const MainList = () => {
       const { error } = await supabase
         .from("grocery_items")
         .delete()
-        .eq("user_id", user!.id)
+        .eq("user_id", requireOwner())
         .eq("is_checked", true);
       if (error) throw error;
     },
@@ -509,11 +514,11 @@ const MainList = () => {
     const keysToClear = Array.from(checkedItems);
     setCheckedItems(new Set());
     clearAllCheckedMutation.mutate();
-    if (user && keysToClear.length) {
+    if (ownerId && keysToClear.length) {
       await supabase
         .from("grocery_checked_keys")
         .delete()
-        .eq("user_id", user.id)
+        .eq("user_id", requireOwner())
         .in("item_key", keysToClear);
       queryClient.invalidateQueries({ queryKey: ["grocery-checked-keys"] });
     }
@@ -580,25 +585,25 @@ const MainList = () => {
   // planned the ingredient must come back. Nothing is written to a blocklist.
   const softDeleteItem = useMutation({
     mutationFn: async (item: GroceryItem) => {
-      if (!user) return;
+      if (!ownerId) return;
       const key = item.key;
       // Drop any stored check so the row doesn't return pre-ticked.
       await supabase
         .from("grocery_checked_keys")
         .delete()
-        .eq("user_id", user.id)
+        .eq("user_id", requireOwner())
         .eq("item_key", key);
       if (item.recipes.includes("Manual")) {
         await supabase
           .from("grocery_items")
           .delete()
-          .eq("user_id", user.id)
+          .eq("user_id", requireOwner())
           .ilike("name", item.name);
       } else {
         // Recorded so the other devices agree, and stamped so a future meal plan
         // overrides it. deleted_at defaults to now().
         await supabase.from("grocery_deleted_keys").upsert(
-          { user_id: user.id, item_key: key, display_name: item.name, source: "recipe" },
+          { user_id: requireOwner(), item_key: key, display_name: item.name, source: "recipe" },
           { onConflict: "user_id,item_key" },
         );
       }
@@ -617,11 +622,11 @@ const MainList = () => {
     haptics.light();
     setSessionHidden(new Set());
     setWantAnyway(new Set());
-    if (user) {
+    if (ownerId) {
       void supabase
         .from("grocery_deleted_keys")
         .delete()
-        .eq("user_id", user.id)
+        .eq("user_id", requireOwner())
         .then(() => queryClient.invalidateQueries({ queryKey: ["grocery-deleted-keys"] }));
     }
     toast({ title: "List reset", description: "Removed items are back." });
@@ -655,12 +660,12 @@ const MainList = () => {
     setItemOverrides(prev => {
       const merged = { ...(prev[key] || {}), [field]: value };
       // persist to DB (fire-and-forget)
-      if (user) {
+      if (ownerId) {
         void supabase
           .from("grocery_overrides")
           .upsert(
             {
-              user_id: user.id,
+              user_id: requireOwner(),
               item_key: key,
               quantity: merged.quantity ?? null,
               unit: merged.unit ?? null,
@@ -780,11 +785,11 @@ const MainList = () => {
       next.delete(key);
       return next;
     });
-    if (user) {
+    if (ownerId) {
       void supabase
         .from("grocery_deleted_keys")
         .delete()
-        .eq("user_id", user.id)
+        .eq("user_id", requireOwner())
         .eq("item_key", key)
         .then(() => queryClient.invalidateQueries({ queryKey: ["grocery-deleted-keys"] }));
     }
@@ -825,14 +830,16 @@ const MainList = () => {
   const normalizeKeyLocal = (n: string) => n.trim().toLowerCase().replace(/\s+/g, " ");
 
   const fetchPricesForStore = async (storeId: StoreId) => {
-    if (!user) return;
-    // Always read the latest ZIP straight from the DB — avoids stale cache
-    const { data: profileRow } = await supabase
-      .from("profiles")
-      .select("zip_code")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    const zip = ((profileRow as any)?.zip_code ?? "").toString().trim();
+    if (!ownerId) return;
+    // Revalidate the effective account scope before requesting store prices.
+    let zip: string;
+    try {
+      const preferences = await getShoppingPreferences(requireOwner());
+      zip = (preferences.zip_code ?? "").trim();
+    } catch {
+      toast({ title: "Shopping preferences unavailable", description: "Please try again.", variant: "destructive" });
+      return;
+    }
     if (!zip || !/^\d{5}$/.test(zip)) {
       toast({
         title: "Add your ZIP code",
@@ -1505,6 +1512,6 @@ const MainList = () => {
 };
 
 export default function GroceryList() {
-  const { user } = useAuth();
-  return user ? <GroceryLists key={user.id} userId={user.id}><MainList /></GroceryLists> : null;
+  const { ownerId, scopeKey } = useContentScope();
+  return ownerId ? <GroceryLists key={scopeKey} userId={ownerId} scopeKey={scopeKey}><MainList /></GroceryLists> : null;
 }

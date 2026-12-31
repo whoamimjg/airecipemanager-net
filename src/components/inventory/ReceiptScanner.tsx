@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -66,7 +66,7 @@ type ScanPayload = {
 const SCAN_TIMEOUT_MS = 45_000;
 
 const ReceiptScanner = ({ open, onOpenChange }: ReceiptScannerProps) => {
-  const { user } = useAuth();
+  const { requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +116,7 @@ const ReceiptScanner = ({ open, onOpenChange }: ReceiptScannerProps) => {
       const { data: receipt, error: receiptError } = await supabase
         .from("receipt_scans")
         .insert({
-          user_id: user!.id,
+          user_id: requireOwner(),
           store_name: storeName || null,
           receipt_date: receiptDate,
           total_amount: receiptData?.total || selectedItems.reduce((sum, i) => sum + i.price, 0),
@@ -129,7 +129,7 @@ const ReceiptScanner = ({ open, onOpenChange }: ReceiptScannerProps) => {
       const { error: itemsError } = await supabase.from("receipt_items").insert(
         selectedItems.map((item) => ({
           receipt_id: receipt.id,
-          user_id: user!.id,
+          user_id: requireOwner(),
           name: item.name,
           category: item.category,
           quantity: item.quantity,
@@ -143,7 +143,7 @@ const ReceiptScanner = ({ open, onOpenChange }: ReceiptScannerProps) => {
       // Add to inventory
       const { error: invError } = await supabase.from("inventory_items").insert(
         selectedItems.map((item) => ({
-          user_id: user!.id,
+          user_id: requireOwner(),
           name: item.name,
           category: item.category,
           quantity: item.quantity,

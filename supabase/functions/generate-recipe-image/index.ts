@@ -1,4 +1,5 @@
 import { watermark } from "./watermark.ts";
+import { resolveHouseholdScope } from "../_shared/household-scope.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // Generates a photo for a saved recipe and stores it on the row. Paid plans only:
@@ -27,7 +28,6 @@ Deno.serve(async (req) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY");
     if (!OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not configured");
 
@@ -41,14 +41,19 @@ Deno.serve(async (req) => {
     const limit = Math.min(Math.max(Number(body.limit) || 6, 1), 10);
     if (!all_missing && (!recipe_id || typeof recipe_id !== "string")) return json({ error: "recipe_id is required" }, 400);
 
-    const admin = createClient(supabaseUrl, serviceKey);
+    const readScope = () => resolveHouseholdScope(user.id, () => userClient.rpc("household_state"));
+    const scope = await readScope();
+    const ownerId = scope.dataOwnerId;
+    if (!scope.paid) return json({ error: "AI photos are part of paid plans.", code: "plan_required" }, 403);
 
-    // Plan gate: an active subscription on anything but the free tier.
-    const { data: sub } = await admin.from("subscriptions").select("plan, is_active").eq("user_id", user.id).maybeSingle();
-    const paid = !!sub && sub.is_active && sub.plan !== "free";
-    if (!paid) return json({ error: "AI photos are part of paid plans.", code: "plan_required" }, 403);
+    const assertPaidScope = async () => {
+      const current = await readScope();
+      if (!current.paid || current.dataOwnerId !== ownerId) throw new Error("Household access changed");
+    };
 
     const generateFor = async (recipe: any): Promise<string> => {
+        // Recheck before each billed request and after the external call.
+        await assertPaidScope();
         const ingredientNames = (Array.isArray(recipe.ingredients) ? recipe.ingredients : [])
           .map((i: any) => (typeof i === "string" ? i : i?.name))
           .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
@@ -86,26 +91,29 @@ Deno.serve(async (req) => {
         const bytes = watermark(Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0)), contentType);
 
         // Same bucket and folder as user-uploaded photos; one file per recipe so a regenerate replaces it.
-        const path = `${user.id}/ai-${recipe.id}.${ext}`;
-        const { error: uploadError } = await admin.storage.from("recipe-images").upload(path, bytes, { contentType, upsert: true });
+        await assertPaidScope();
+        const path = `${ownerId}/ai-${recipe.id}.${ext}`;
+        const { error: uploadError } = await userClient.storage.from("recipe-images").upload(path, bytes, { contentType, upsert: true });
         if (uploadError) throw new Error(`Could not store the photo: ${uploadError.message}`);
-        const { data: pub } = admin.storage.from("recipe-images").getPublicUrl(path);
+        const { data: pub } = userClient.storage.from("recipe-images").getPublicUrl(path);
         // Cache-bust so a regenerated photo shows up instead of the old one.
         const imageUrl = `${pub.publicUrl}?v=${Date.now()}`;
 
-        const { error: updateError } = await admin
+        const { data: updated, error: updateError } = await userClient
           .from("recipes")
           .update({ image_url: imageUrl, image_is_ai: true })
-          .eq("id", recipe.id);
-        if (updateError) throw new Error(updateError.message);
+          .eq("id", recipe.id)
+          .eq("user_id", ownerId)
+          .select("id").maybeSingle();
+        if (updateError || !updated) throw new Error("Recipe access changed");
         return imageUrl;
     };
 
     if (all_missing) {
-      let q = admin
+      let q = userClient
         .from("recipes")
         .select("id, user_id, title, description, category, ingredients")
-        .eq("user_id", user.id)
+        .eq("user_id", ownerId)
         .or("image_url.is.null,image_url.eq.");
       if (!include_manual) q = q.eq("is_ai_generated", true);
       const { data: rows, error: listError } = await q.order("created_at", { ascending: false });
@@ -118,13 +126,13 @@ Deno.serve(async (req) => {
       return json({ generated, failed, remaining: Math.max(todo.length - limit, 0) });
     }
 
-    const { data: recipe, error: recipeError } = await admin
+    const { data: recipe, error: recipeError } = await userClient
       .from("recipes")
       .select("id, user_id, title, description, category, ingredients")
       .eq("id", recipe_id)
+      .eq("user_id", ownerId)
       .maybeSingle();
     if (recipeError || !recipe) return json({ error: "Recipe not found" }, 404);
-    if (recipe.user_id !== user.id) return json({ error: "Not your recipe" }, 403);
     const imageUrl = await generateFor(recipe);
     return json({ image_url: imageUrl });
   } catch (e) {

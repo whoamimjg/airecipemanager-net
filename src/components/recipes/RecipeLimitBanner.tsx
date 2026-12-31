@@ -9,6 +9,7 @@ interface RecipeLimitBannerProps {
   plan: string;
   type: "warning" | "blocked";
   onUpgrade: () => void;
+  canUpgrade?: boolean;
 }
 
 const PLAN_NAMES: Record<string, string> = {
@@ -18,7 +19,7 @@ const PLAN_NAMES: Record<string, string> = {
   unlimited: "Unlimited",
 };
 
-const RecipeLimitBanner = ({ recipeCount, limit, plan, type, onUpgrade }: RecipeLimitBannerProps) => {
+const RecipeLimitBanner = ({ recipeCount, limit, plan, type, onUpgrade, canUpgrade = true }: RecipeLimitBannerProps) => {
   const percentage = Math.min(100, (recipeCount / limit) * 100);
 
   if (type === "blocked") {
@@ -29,14 +30,14 @@ const RecipeLimitBanner = ({ recipeCount, limit, plan, type, onUpgrade }: Recipe
           <div>
             <h3 className="font-semibold text-foreground">Recipe limit reached</h3>
             <p className="text-sm text-muted-foreground mt-1">
-              You've used all {limit} recipes on the {PLAN_NAMES[plan] ?? plan} plan. Upgrade to add more.
+              You've used all {limit} recipes on the {PLAN_NAMES[plan] ?? plan} plan. {canUpgrade ? "Upgrade to add more." : "Ask the household owner to manage the plan or remove a recipe."}
             </p>
           </div>
           <Progress value={100} className="h-2 w-full max-w-xs" />
           <p className="text-xs text-muted-foreground">{recipeCount} / {limit} recipes</p>
-          <Button onClick={onUpgrade} className="mt-1">
+          {canUpgrade && <Button onClick={onUpgrade} className="mt-1">
             <TrendingUp className="mr-2 h-4 w-4" /> Upgrade Plan
-          </Button>
+          </Button>}
         </CardContent>
       </Card>
     );
@@ -52,9 +53,9 @@ const RecipeLimitBanner = ({ recipeCount, limit, plan, type, onUpgrade }: Recipe
           </p>
           <Progress value={percentage} className="h-1.5 mt-1.5" />
         </div>
-        <Button variant="outline" size="sm" onClick={onUpgrade}>
+        {canUpgrade && <Button variant="outline" size="sm" onClick={onUpgrade}>
           Upgrade
-        </Button>
+        </Button>}
       </CardContent>
     </Card>
   );

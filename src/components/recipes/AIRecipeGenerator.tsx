@@ -1,3 +1,4 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -31,22 +32,24 @@ interface AIRecipe {
 }
 
 const AIRecipeGenerator = () => {
+  const { ownerId, scopeKey, requireOwner, household } = useContentScope();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [customPrompt, setCustomPrompt] = useState("");
   const [generatedRecipes, setGeneratedRecipes] = useState<AIRecipe[]>([]);
 
   const { data: inventory = [] } = useQuery({
-    queryKey: ["inventory", user?.id],
+    queryKey: ["inventory", scopeKey, "ai-summary"],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("name, quantity, unit, storage_location, expiration_date, category")
+        .select("name, quantity, unit, storage_location, expiration_date, category").eq("user_id", requireOwner())
         .order("name");
       if (error) throw error;
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const { data: profile } = useQuery({
@@ -88,7 +91,7 @@ const AIRecipeGenerator = () => {
       const { data: row, error } = await supabase
         .from("recipes")
         .insert({
-          user_id: user!.id,
+          user_id: requireOwner(),
           title: recipe.title,
           description: recipe.description,
           category: normalizeRecipeCategory(recipe.category),
@@ -115,7 +118,7 @@ const AIRecipeGenerator = () => {
       queryClient.invalidateQueries({ queryKey: ["recipes"] });
       toast.success("Recipe saved to your collection!");
     },
-    onError: (error) => toast.error(recipeSaveErrorMessage(error)),
+    onError: (error) => toast.error(recipeSaveErrorMessage(error, undefined, household?.role !== "member")),
   });
 
   return (

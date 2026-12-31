@@ -1,3 +1,4 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState, useMemo, useRef } from "react";
 import {
   format, startOfWeek, addDays, addWeeks, subWeeks, isToday, isSameDay,
@@ -5,7 +6,6 @@ import {
 } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -104,7 +104,7 @@ const MealHoverCard = ({ meal, children }: { meal: MealPlan; children: React.Rea
 };
 
 const MealPlanner = () => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
   const [currentWeekStart, setCurrentWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
@@ -123,18 +123,19 @@ const MealPlanner = () => {
   const recipePreviewTrigger = useRef<HTMLButtonElement | null>(null);
 
   const { data: viewingRecipe = null } = useQuery({
-    queryKey: ["recipe-detail", viewingRecipeId],
+    queryKey: ["recipe-detail", scopeKey, viewingRecipeId],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       if (!viewingRecipeId) return null;
       const { data, error } = await supabase
         .from("recipes")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .eq("id", viewingRecipeId)
         .maybeSingle();
       if (error) throw error;
       return data;
     },
-    enabled: !!viewingRecipeId,
+    enabled: !!ownerId && !!viewingRecipeId,
   });
 
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(currentWeekStart, i));
@@ -149,11 +150,12 @@ const MealPlanner = () => {
     : format(weekEnd, "yyyy-MM-dd");
 
   const { data: mealPlans = [] } = useQuery({
-    queryKey: ["meal-plans", queryStart, queryEnd],
+    queryKey: ["meal-plans", scopeKey, queryStart, queryEnd],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("meal_plans")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .gte("date", queryStart)
         .lte("date", queryEnd)
         .order("date");
@@ -164,7 +166,7 @@ const MealPlanner = () => {
       if (recipeIds.length > 0) {
         const { data: recipes } = await supabase
           .from("recipes")
-          .select("id, title, category, prep_time, cook_time, image_url, ingredients")
+          .select("id, title, category, prep_time, cook_time, image_url, ingredients").eq("user_id", requireOwner())
           .in("id", recipeIds);
         if (recipes) {
           recipesMap = Object.fromEntries(recipes.map(r => [r.id, r]));
@@ -176,38 +178,40 @@ const MealPlanner = () => {
         recipe: mp.recipe_id ? recipesMap[mp.recipe_id] : undefined,
       })) as MealPlan[];
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const { data: recipes = [] } = useQuery({
-    queryKey: ["recipes-for-planner"],
+    queryKey: ["recipes-for-planner", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("recipes")
-        .select("id, title, category, prep_time, cook_time, image_url, ingredients")
+        .select("id, title, category, prep_time, cook_time, image_url, ingredients").eq("user_id", requireOwner())
         .order("title");
       if (error) throw error;
       return data as Recipe[];
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const { data: inventory = [] } = useQuery({
-    queryKey: ["inventory-for-planner"],
+    queryKey: ["inventory-for-planner", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("name");
+        .select("name").eq("user_id", requireOwner());
       if (error) throw error;
       return data.map(i => i.name.toLowerCase());
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   const addMealPlan = useMutation({
     mutationFn: async ({ recipe_id, date, meal_slot }: { recipe_id: string; date: string; meal_slot: MealSlot }) => {
       const { error } = await supabase.from("meal_plans").insert({
-        user_id: user!.id,
+        user_id: requireOwner(),
         recipe_id,
         date,
         meal_slot,
@@ -227,7 +231,7 @@ const MealPlanner = () => {
     mutationFn: async ({ date, meal_slot, note, groceryItems }: { date: string; meal_slot: MealSlot; note: string; groceryItems: string[] }) => {
       if (note) {
         const { error } = await supabase.from("meal_plans").insert({
-          user_id: user!.id,
+          user_id: requireOwner(),
           date,
           meal_slot,
           notes: note,
@@ -236,7 +240,7 @@ const MealPlanner = () => {
       }
       if (groceryItems.length > 0) {
         const { error } = await supabase.from("grocery_items").insert(
-          groceryItems.map(name => ({ user_id: user!.id, name, quantity: "1", unit: "", category: "Other" }))
+          groceryItems.map(name => ({ user_id: requireOwner(), name, quantity: "1", unit: "", category: "Other" }))
         );
         if (error) throw error;
       }
@@ -252,7 +256,7 @@ const MealPlanner = () => {
 
   const removeMealPlan = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("meal_plans").delete().eq("id", id);
+      const { error } = await supabase.from("meal_plans").delete().eq("user_id", requireOwner()).eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -348,8 +352,8 @@ const MealPlanner = () => {
   const moveMeal = useMutation({
     mutationFn: async ({ meal, date, slot }: { meal: MealPlan; date: string; slot: MealSlot }) => {
       const { error } = await supabase.from("meal_plans")
-        .update({ date, meal_slot: slot })
-        .eq("id", meal.id).eq("user_id", meal.user_id)
+        .update({ date, meal_slot: slot }).eq("user_id", requireOwner())
+        .eq("id", meal.id)
         .eq("date", meal.date).eq("meal_slot", meal.meal_slot)
         .select("id").single();
       if (error) throw error;

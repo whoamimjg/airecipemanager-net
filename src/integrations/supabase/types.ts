@@ -349,7 +349,15 @@ export type Database = {
           price?: number | null
           is_checked?: boolean
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "grocery_list_items_list_id_fkey"
+            columns: ["list_id", "user_id"]
+            isOneToOne: false
+            referencedRelation: "grocery_lists"
+            referencedColumns: ["id", "user_id"]
+          }
+        ]
       }
       ingredient_aisles: {
         Row: {
@@ -595,10 +603,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "meal_plans_recipe_id_fkey"
-            columns: ["recipe_id"]
+            columns: ["recipe_id", "user_id"]
             isOneToOne: false
             referencedRelation: "recipes"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "user_id"]
           },
         ]
       }
@@ -915,10 +923,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "receipt_items_receipt_id_fkey"
-            columns: ["receipt_id"]
+            columns: ["receipt_id", "user_id"]
             isOneToOne: false
             referencedRelation: "receipt_scans"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "user_id"]
           },
         ]
       }
@@ -1177,6 +1185,14 @@ export type Database = {
     }
     Functions: {
       create_blog_draft: { Args: { source_id: string }; Returns: string }
+      household_state: { Args: never; Returns: Json }
+      household_preferences_get: { Args: { expected_owner: string }; Returns: Json }
+      household_preferences_update: { Args: { expected_owner: string; patch: Json }; Returns: Json }
+      household_data_owner: { Args: never; Returns: string }
+      household_create_invite: { Args: { invite_email: string }; Returns: string }
+      household_accept_invite: { Args: { invite_token: string }; Returns: string }
+      household_cancel_invite: { Args: never; Returns: undefined }
+      household_leave_or_remove: { Args: never; Returns: undefined }
       enqueue_admin_notification: {
         Args: {
           p_body: string

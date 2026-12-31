@@ -31,6 +31,24 @@
     <meta property="og:image" content="https://airecipemanager.com/app-icon-512.png">
   <meta name="twitter:image" content="https://airecipemanager.com/app-icon-512.png">
 
+  <!-- Keep the one-time household token out of analytics and browser history before loading third-party scripts. -->
+  <script>
+    if (location.pathname === '/household/join') {
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      if (fragment.has('invite')) {
+        const token = fragment.get('invite');
+        try {
+          if (/^[0-9a-f]{64}$/.test(token)) sessionStorage.setItem('arm.household.invite', token);
+          else sessionStorage.removeItem('arm.household.invite');
+        } catch { /* Storage unavailable: the user must reopen the invitation. */ }
+        history.replaceState(history.state, '', location.pathname + location.search);
+      }
+      window['ga-disable-G-C0BR3P1R1R'] = true;
+    }
+    if (location.pathname === '/auth' && new URLSearchParams(location.search).get('next') === '/household/join') {
+      window['ga-disable-G-C0BR3P1R1R'] = true;
+    }
+  </script>
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-C0BR3P1R1R"></script>
   <script>

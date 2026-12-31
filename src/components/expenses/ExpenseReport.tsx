@@ -1,7 +1,7 @@
+import { useContentScope } from "@/contexts/ContentScopeContext";
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ const CHART_COLORS = [
 ];
 
 const ExpenseReport = () => {
-  const { user } = useAuth();
+  const { ownerId, scopeKey, requireOwner } = useContentScope();
   const [dateRange, setDateRange] = useState("3months");
   const [startDate, setStartDate] = useState(
     format(subMonths(new Date(), 3), "yyyy-MM-dd")
@@ -63,44 +63,47 @@ const ExpenseReport = () => {
 
   // Fetch receipt items (purchases)
   const { data: receiptItems = [] } = useQuery({
-    queryKey: ["receipt_items", user?.id],
+    queryKey: ["receipt_items", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("receipt_items")
-        .select("*, receipt_scans!inner(receipt_date, store_name)")
+        .select("*, receipt_scans!inner(receipt_date, store_name)").eq("user_id", requireOwner())
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   // Fetch receipt scans for totals
   const { data: receiptScans = [] } = useQuery({
-    queryKey: ["receipt_scans", user?.id],
+    queryKey: ["receipt_scans", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("receipt_scans")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .order("receipt_date", { ascending: false });
       if (error) throw error;
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   // Fetch inventory deletions (waste)
   const { data: deletions = [] } = useQuery({
-    queryKey: ["inventory_deletions", user?.id],
+    queryKey: ["inventory_deletions", scopeKey],
+    staleTime: 0, refetchOnWindowFocus: true,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_deletions")
-        .select("*")
+        .select("*").eq("user_id", requireOwner())
         .order("deleted_at", { ascending: false });
       if (error) throw error;
       return data;
     },
-    enabled: !!user,
+    enabled: !!ownerId,
   });
 
   // Handle date range presets
