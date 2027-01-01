@@ -86,7 +86,7 @@ const InventoryManager = () => {
   const [deleteNotes, setDeleteNotes] = useState("");
   const [showReceiptScanner, setShowReceiptScanner] = useState(false);
   const [bulkMode, setBulkMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [storedSelectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [bulkReason, setBulkReason] = useState("");
   const [bulkNotes, setBulkNotes] = useState("");
@@ -204,23 +204,6 @@ const InventoryManager = () => {
     onError: () => toast.error("Failed to delete items"),
   });
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleSelectAll = () => {
-    if (selectedIds.size === filtered.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filtered.map((i) => i.id)));
-    }
-  };
-
   const filtered = items.filter((item) => {
     const matchesSearch =
       item.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -228,6 +211,32 @@ const InventoryManager = () => {
     const matchesLocation = filterLocation === "all" || item.storage_location === filterLocation;
     return matchesSearch && matchesLocation;
   });
+
+  // Bulk mutations target database IDs. Never select an ambiguous or missing ID.
+  const idCounts = new Map<string, number>();
+  for (const item of items) {
+    if (typeof item.id === "string" && item.id.trim()) {
+      idCounts.set(item.id, (idCounts.get(item.id) ?? 0) + 1);
+    }
+  }
+  const isSelectable = (id: string) => idCounts.get(id) === 1;
+  const visibleIds = filtered.filter((item) => isSelectable(item.id)).map((item) => item.id);
+  const selectedIds = new Set(visibleIds.filter((id) => storedSelectedIds.has(id)));
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+
+  const toggleSelect = (id: string) => {
+    if (!isSelectable(id)) return;
+    setSelectedIds((prev) => {
+      const next = new Set(visibleIds.filter((visibleId) => prev.has(visibleId)));
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = (checked: boolean | "indeterminate") => {
+    setSelectedIds(checked === true ? new Set(visibleIds) : new Set());
+  };
 
   const expiringSoon = items.filter((item) => {
     const status = getExpirationStatus(item.expiration_date);
@@ -305,11 +314,11 @@ const InventoryManager = () => {
           <Input
             placeholder="Search items..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setSelectedIds(new Set()); }}
             className="pl-9"
           />
         </div>
-        <Select value={filterLocation} onValueChange={setFilterLocation}>
+        <Select value={filterLocation} onValueChange={(value) => { setFilterLocation(value); setSelectedIds(new Set()); }}>
           <SelectTrigger className="w-36 sm:w-44">
             <SelectValue />
           </SelectTrigger>
@@ -347,7 +356,9 @@ const InventoryManager = () => {
           {bulkMode && (
             <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 border border-border">
               <Checkbox
-                checked={selectedIds.size === filtered.length && filtered.length > 0}
+                aria-label="Select all visible items"
+                checked={allSelected}
+                disabled={visibleIds.length === 0}
                 onCheckedChange={toggleSelectAll}
               />
               <span className="text-sm text-muted-foreground">
@@ -387,26 +398,30 @@ const InventoryManager = () => {
               )}
             </div>
           )}
-          {filtered.map((item) => {
+          {filtered.map((item, index) => {
+            const selectable = isSelectable(item.id);
             const expStatus = getExpirationStatus(item.expiration_date);
             const isSelected = selectedIds.has(item.id);
             return (
               <Card
-                key={item.id}
-                className={`border-border bg-card ${bulkMode ? "cursor-pointer" : ""} ${bulkMode && isSelected ? "ring-2 ring-primary" : ""}`}
-                onClick={bulkMode ? () => toggleSelect(item.id) : undefined}
+                key={selectable ? item.id : `invalid-item-${index}`}
+                className={`border-border bg-card ${bulkMode && selectable ? "cursor-pointer" : ""} ${bulkMode && isSelected ? "ring-2 ring-primary" : ""}`}
+                onClick={bulkMode && selectable ? () => toggleSelect(item.id) : undefined}
               >
                 <CardContent className="flex items-center gap-3 py-3 px-4">
                   {bulkMode && (
                     <Checkbox
+                      aria-label={`Select ${item.name}`}
                       checked={isSelected}
-                      tabIndex={-1}
-                      className="pointer-events-none"
+                      disabled={!selectable}
+                      onClick={(event) => event.stopPropagation()}
+                      onCheckedChange={() => toggleSelect(item.id)}
                     />
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium text-foreground truncate">{item.name}</span>
+                      {!selectable && <Badge variant="destructive" className="text-xs">Unavailable: invalid item ID</Badge>}
                       {item.category && (
                         <Badge variant="secondary" className="text-xs">{item.category}</Badge>
                       )}
@@ -429,6 +444,7 @@ const InventoryManager = () => {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
+                        disabled={!selectable}
                         onClick={() => setEditingItem(item)}
                       >
                         <Edit className="h-3.5 w-3.5" />
@@ -437,6 +453,7 @@ const InventoryManager = () => {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-destructive"
+                        disabled={!selectable}
                         onClick={() => { haptics.light(); setDeleteId(item.id); }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -625,6 +642,7 @@ const InventoryManager = () => {
             <Button
               variant="ghost"
               className="text-muted-foreground"
+              disabled={selectedIds.size === 0 || bulkQuickDeleteMutation.isPending || bulkDeleteMutation.isPending}
               onClick={() => bulkQuickDeleteMutation.mutate(Array.from(selectedIds))}
             >
               Just Delete (no tracking)
@@ -632,7 +650,7 @@ const InventoryManager = () => {
             <div className="flex gap-2 ml-auto">
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                disabled={!bulkReason}
+                disabled={!bulkReason || selectedIds.size === 0 || bulkQuickDeleteMutation.isPending || bulkDeleteMutation.isPending}
                 onClick={() => bulkDeleteMutation.mutate({ ids: Array.from(selectedIds), reason: bulkReason, notes: bulkNotes })}
               >
                 Remove &amp; Track {selectedIds.size} Item{selectedIds.size > 1 ? "s" : ""}
