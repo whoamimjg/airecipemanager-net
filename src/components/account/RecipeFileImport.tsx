@@ -26,7 +26,7 @@ const fields: { key: keyof FileRecipe; label: string; multiline?: boolean }[] = 
   { key: "prep_time", label: "Prep time (minutes)" }, { key: "cook_time", label: "Cook time (minutes)" },
   { key: "servings", label: "Servings" }, { key: "category", label: "Category" },
   { key: "source_url", label: "Source URL" }, { key: "image_url", label: "Image URL" },
-  { key: "tags", label: "Tags (comma separated)" },
+  { key: "tags", label: "Tags (comma separated)" }, { key: "rating", label: "Rating (1–5)" },
 ];
 
 function downloadTemplate(name: string, content: string, type: string) {
@@ -113,11 +113,11 @@ export default function RecipeFileImport() {
     setWarnings([]);
     setImported(0);
     try {
-      const kind = /\.csv$/i.test(file.name) ? "csv" : /\.txt$/i.test(file.name) ? "text" : null;
-      if (!kind) throw new Error("Choose a CSV or TXT file.");
+      const kind = /\.(csv|tsv)$/i.test(file.name) ? "csv" : /\.txt$/i.test(file.name) ? "text" : null;
+      if (!kind) throw new Error("Choose a CSV, TSV, or TXT file.");
       if (file.size > MAX_IMPORT_BYTES) throw new Error("The file must be 5 MB or smaller.");
       const text = await file.text();
-      if (text.includes("\u0000")) throw new Error("Use a UTF-8 CSV or text export.");
+      if (text.includes("\u0000")) throw new Error("Use a UTF-8 CSV, TSV, or text export.");
       preview(text, kind);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't read the file.");
@@ -169,7 +169,7 @@ export default function RecipeFileImport() {
     <Card className="max-w-4xl mx-auto">
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><FileUp className="h-5 w-5" /> Import Recipes</CardTitle>
-        <CardDescription>Moving from another recipe manager? Upload a CSV or text export, or paste recipes, then review before saving.</CardDescription>
+        <CardDescription>Moving from another recipe manager? Upload a CSV, tab-separated, or text export (including Plan to Eat), or paste recipes, then review before saving.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         {!ready && <p role="status" className="text-sm text-muted-foreground">
@@ -178,8 +178,8 @@ export default function RecipeFileImport() {
         </p>}
         <p className="text-sm text-muted-foreground">{isUnlimited ? "Your plan allows unlimited recipes." : `${remaining} recipe slots remaining on your plan.`}</p>
         <div className="space-y-2">
-          <Label htmlFor="recipe-import-file">Upload a CSV or TXT file</Label>
-          <Input id="recipe-import-file" ref={fileInput} type="file" accept=".csv,.txt,text/csv,text/plain" disabled={!ready || reading || saving} onChange={event => {
+          <Label htmlFor="recipe-import-file">Upload a CSV, TSV, or TXT file</Label>
+          <Input id="recipe-import-file" ref={fileInput} type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" disabled={!ready || reading || saving} onChange={event => {
             const file = event.target.files?.[0]; if (file) void upload(file);
           }} />
           <p className="text-xs text-muted-foreground">UTF-8, up to 5 MB and 1,000 recipes per file.</p>
@@ -196,10 +196,10 @@ export default function RecipeFileImport() {
           <Label htmlFor="recipe-import-paste">Or paste recipes</Label>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Paste format">
             <Button type="button" size="sm" variant={format === "text" ? "secondary" : "outline"} aria-pressed={format === "text"} disabled={saving || reading} onClick={() => setFormat("text")}>Text</Button>
-            <Button type="button" size="sm" variant={format === "csv" ? "secondary" : "outline"} aria-pressed={format === "csv"} disabled={saving || reading} onClick={() => setFormat("csv")}>CSV</Button>
+            <Button type="button" size="sm" variant={format === "csv" ? "secondary" : "outline"} aria-pressed={format === "csv"} disabled={saving || reading} onClick={() => setFormat("csv")}>CSV / TSV</Button>
           </div>
           <Textarea id="recipe-import-paste" rows={6} value={paste} disabled={saving || reading} onChange={event => setPaste(event.target.value)} placeholder={format === "text" ? TEXT_TEMPLATE : CSV_TEMPLATE} />
-          <p className="text-xs text-muted-foreground">{format === "text" ? "Use Ingredients and Instructions headings. Separate recipes with a line containing ---." : "Include Title, Ingredients and Instructions columns. Quoted multiline fields are supported."}</p>
+          <p className="text-xs text-muted-foreground">{format === "text" ? "Use Ingredients and Instructions headings. Separate recipes with ---. Pasted spreadsheet or Plan to Eat tables are detected automatically." : "Include Title, Ingredients and Instructions columns. Quoted multiline fields are supported."}</p>
           <Button disabled={!ready || !paste.trim() || saving || reading} onClick={() => preview(paste, format)}>Preview recipes</Button>
         </div>
         {reading && <p role="status">Reading file…</p>}
