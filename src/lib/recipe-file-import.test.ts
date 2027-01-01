@@ -56,6 +56,14 @@ describe("recipe file import", () => {
     });
   });
 
+  it("accepts whole-minute decimals from Plan to Eat CSVs without rounding fractional values", () => {
+    const recipe = parseRecipeCsv("Title,Ingredients,Directions,Prep Time,Cook Time\nSoup,carrot,Cook,10.0,0.00").recipes[0];
+    expect(recipeIssues(recipe)).toEqual([]);
+    expect(toRecipeInsert(recipe, "owner")).toMatchObject({ prep_time: 10, cook_time: 0 });
+    recipe.cook_time = "1.5";
+    expect(recipeIssues(recipe)).toContain("Enter valid cook time");
+  });
+
   it("does not accept unsafe URLs or invalid numeric metadata", () => {
     const recipe = parseRecipeCsv(CSV_TEMPLATE).recipes[0];
     recipe.source_url = "javascript:alert(1)";

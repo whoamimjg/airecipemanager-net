@@ -210,7 +210,8 @@ const lines = (value: string) => value.split(/\r?\n/).map(line => line.trim().re
 function minutes(raw: string): number | null {
   if (!raw.trim()) return null;
   const iso = raw.trim().match(/^PT(?:(\d+)H)?(?:(\d+)M)?$/i);
-  const plain = raw.trim().match(/^(\d+)\s*(?:min(?:ute)?s?\.?)*$/i);
+  // Some CSV exports serialize whole minutes as decimal numbers (e.g. 10.0).
+  const plain = raw.trim().match(/^(\d+)(?:\.0+)?\s*(?:min(?:ute)?s?\.?)*$/i);
   const hours = raw.trim().match(/^(\d+)\s*(?:h|hr|hrs|hours?)(?:\s*(\d+)\s*(?:m|min|minutes?))?$/i);
   const value = iso ? Number(iso[1] || 0) * 60 + Number(iso[2] || 0)
     : hours ? Number(hours[1]) * 60 + Number(hours[2] || 0)
