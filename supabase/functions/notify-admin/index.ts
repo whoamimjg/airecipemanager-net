@@ -116,7 +116,9 @@ function welcomeHtml(firstName: string | null): string {
         </td>
         <td style="vertical-align:top;padding:0 0 20px 0">
           <div style="font-weight:700;font-size:16px;color:#0f172a">${st.title}</div>
-          <div style="color:#475569;margin:4px 0 6px">${st.body}</div>
+          <div style="color:#475569;margin:4px 0 6px">${/* Fixed developer-authored onboarding text, escaped for HTML. */
+          // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
+          esc(st.body)}</div>
           <a href="${st.link}" style="color:#16a34a;font-weight:600;text-decoration:none">${st.cta} →</a>
         </td>
       </tr>`).join("");

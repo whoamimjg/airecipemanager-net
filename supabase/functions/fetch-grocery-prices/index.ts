@@ -171,7 +171,7 @@ async function fetchOne(store: string, name: string, zip: string, krogerCtx: { t
     }
     return await fetchApifyPrice(store as any, name, zip);
   } catch (e) {
-    console.error(`fetchOne ${store} ${name} failed:`, e);
+    console.error("fetchOne failed", { store, name, error: e });
     return { price: null, productName: null, productSize: null, currency: "USD" };
   }
 }

@@ -38,7 +38,11 @@ function purchasesFor(userId: string): Purchases {
  * "pro" is matched as a whole word so it never picks up "product".
  */
 function matchesPlan(p: Package, plan: PaidPlan): boolean {
-  const word = new RegExp(`(^|[^a-z])${plan}([^a-z]|$)`, "i");
+  const word = {
+    basic: /(^|[^a-z])basic([^a-z]|$)/i,
+    pro: /(^|[^a-z])pro([^a-z]|$)/i,
+    unlimited: /(^|[^a-z])unlimited([^a-z]|$)/i,
+  }[plan];
   const product = p.webBillingProduct;
   return [product.identifier, p.identifier, product.displayName, product.title].some((s) => s && word.test(s));
 }

@@ -20,7 +20,7 @@ jobs:
       image: semgrep/semgrep
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Scan and report counts only
@@ -29,7 +29,7 @@ jobs:
           report_dir=$(mktemp -d)
           trap 'rm -rf "$report_dir"' EXIT
           status=0
-          semgrep scan --config p/default --config p/security-audit --metrics=off --error --json > "$report_dir/results.json" 2> "$report_dir/scan.log" || status=$?
+          semgrep scan --config p/default --config p/security-audit --metrics=off --timeout 30 --error --json > "$report_dir/results.json" 2> "$report_dir/scan.log" || status=$?
           python3 - "$report_dir/results.json" "$status" <<'PY'
           import json
           import os

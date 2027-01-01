@@ -237,7 +237,9 @@ function readPortions(portions: any[]): { density: number | null; unitGrams: num
     // are abstract — they describe no measure a recipe would ever write.
     if (/\bracc\b|quantity not specified/.test(label)) continue;
 
+    // Pattern fragments are keys of the fixed local VOLUME_ML table, not USDA or user input.
     const volumeKey = Object.keys(VOLUME_ML).find((u) =>
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
       new RegExp(`\\b${u.replace(/\s/g, "\\s")}\\b`).test(label)
     );
     if (volumeKey && density === null) {
