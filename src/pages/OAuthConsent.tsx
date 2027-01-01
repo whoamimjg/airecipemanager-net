@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
@@ -26,8 +26,15 @@ const OAuthConsent = () => {
   const authorizationId = params.get("authorization_id");
   const { user, loading, signOut } = useAuth();
   const navigate = useNavigate();
-  const [details, setDetails] = useState<Details | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const userId = user?.id;
+  const requestKey = userId && authorizationId ? JSON.stringify([userId, authorizationId]) : null;
+  const requestRef = useRef<{
+    key: string;
+    promise: ReturnType<typeof supabase.auth.oauth.getAuthorizationDetails>;
+  } | null>(null);
+  const [result, setResult] = useState<{ key: string; details: Details | null; error: string | null } | null>(null);
+  const details = result?.key === requestKey ? result.details : null;
+  const error = result?.key === requestKey ? result.error : null;
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
 
   useEffect(() => {
@@ -39,36 +46,61 @@ const OAuthConsent = () => {
   }, [user, loading, navigate]);
 
   useEffect(() => {
-    if (!user || !authorizationId) return;
+    if (loading) return;
+    if (!requestKey || !authorizationId) {
+      requestRef.current = null;
+      setResult(null);
+      return;
+    }
+
+    // Supabase can auto-approve on the very first details GET when consent
+    // already exists. A second GET for the same authorization can then fail.
+    // Reuse the original promise across auth updates and StrictMode effect replay.
+    if (requestRef.current?.key !== requestKey) {
+      requestRef.current = {
+        key: requestKey,
+        promise: supabase.auth.oauth.getAuthorizationDetails(authorizationId),
+      };
+      setResult(null);
+    }
+
     let cancelled = false;
-    (async () => {
-      const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+    const { promise } = requestRef.current;
+    void promise.then(({ data, error }) => {
       if (cancelled) return;
-      if (error) {
-        setError(error.message);
+      if (error || !data) {
+        setResult({ key: requestKey, details: null, error: error?.message ?? "Unable to load authorization request" });
         return;
       }
       if ("redirect_url" in data) {
-        // Already approved for this client: straight back.
+        // Already approved for this client: preserve the original callback URL.
         window.location.replace(data.redirect_url);
         return;
       }
-      setDetails(data as Details);
-    })();
+      setResult({ key: requestKey, details: data as Details, error: null });
+    }).catch((err: unknown) => {
+      if (!cancelled) {
+        setResult({
+          key: requestKey,
+          details: null,
+          error: err instanceof Error ? err.message : "Unable to load authorization request",
+        });
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [user, authorizationId]);
+  }, [loading, requestKey, authorizationId]);
 
   const decide = async (choice: "approve" | "deny") => {
-    if (!authorizationId) return;
+    if (!authorizationId || !requestKey || !details || busy) return;
     setBusy(choice);
     const { data, error } =
       choice === "approve"
         ? await supabase.auth.oauth.approveAuthorization(authorizationId)
         : await supabase.auth.oauth.denyAuthorization(authorizationId);
     if (error) {
-      setError(error.message);
+      setResult({ key: requestKey, details, error: error.message });
       setBusy(null);
       return;
     }
@@ -113,7 +145,10 @@ const OAuthConsent = () => {
       </CardHeader>
       <CardContent className="space-y-5">
         {error ? (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+            <p>{error}</p>
+            {!details && <p className="mt-2">Close this window and start a new connection from the requesting app.</p>}
+          </div>
         ) : null}
 
         <div className="space-y-3 text-sm">
@@ -140,7 +175,7 @@ const OAuthConsent = () => {
         </div>
 
         <div className="flex gap-3">
-          <Button variant="outline" className="flex-1" disabled={busy !== null} onClick={() => decide("deny")}>
+          <Button variant="outline" className="flex-1" disabled={busy !== null || !details} onClick={() => decide("deny")}>
             {busy === "deny" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Cancel"}
           </Button>
           <Button className="flex-1" disabled={busy !== null || !details} onClick={() => decide("approve")}>
