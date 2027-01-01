@@ -21,11 +21,11 @@ The user places the order. You never do.
 
 ## Steps
 
-1. **Get the list.** Call `get_shopping_list`. It returns the saved items grouped by
-   aisle, the store (`store_label`), ZIP code, and diet restrictions. If it says there
-   is no saved list, ask the user to open airecipemanager.com → Grocery List → **Shop my
-   list**, then call it again. If the user names a different store than the saved one,
-   use the user's store.
+1. **Get the live list immediately before shopping.** Call `get_shopping_list`.
+   It calculates today's current list in the user's selected date range, grouped by aisle,
+   with the preferred store, ZIP code and dietary restrictions. Stop if the list is empty
+   or cannot be verified. Never use a historical list or earlier preview. If the user
+   names a different store, use the user's store.
 2. **Open the store** site in the browser and confirm the user is signed in and the
    shopping location (pickup store or delivery ZIP) matches the ZIP returned. Change
    the location only if it is clearly wrong, and tell the user you did.

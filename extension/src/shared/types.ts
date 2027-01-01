@@ -12,7 +12,11 @@ export interface ListItem {
 }
 
 export interface ShoppingList {
-  list_id: string;
+  /** Null for a read-only preview; a report id is generated only when starting. */
+  list_id: string | null;
+  live: true;
+  revision: string;
+  changed: boolean;
   saved_at: string;
   status: string;
   store: string | null;
@@ -102,7 +106,7 @@ export type PanelRequest =
   | { type: "sign-in" }
   | { type: "sign-out" }
   | { type: "load-list" }
-  | { type: "start-run"; storeUrl: string; useAi: boolean }
+  | { type: "start-run"; storeUrl: string; useAi: boolean; expectedRevision: string }
   | { type: "stop-run" }
   | { type: "send-report" }
   | { type: "teach-store"; storeUrl: string };

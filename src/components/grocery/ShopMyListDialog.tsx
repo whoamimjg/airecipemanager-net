@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -45,19 +45,13 @@ type SavedList = {
   } | null;
 };
 
-/**
- * "Shop my list": saves a snapshot of the To-buy list for the user's preferred
- * store, then offers the ways to shop it — Claude through the MCP connector,
- * or the store's own site with the list copied. The snapshot is what the MCP
- * server hands to the agent; the live list on screen is untouched.
- */
+/** Offers ways to shop the live list. A report record is made only by the
+ * shopping API once a fresh list is prepared for a run. */
 const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: Props) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [saved, setSaved] = useState<SavedList | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"url" | "prompt" | "list" | null>(null);
-  const savedForOpen = useRef(false);
 
   const { data: profile } = useQuery({
     queryKey: ["profile", user?.id],
@@ -72,7 +66,7 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
   const zip = (profile as { zip_code?: string | null } | null)?.zip_code ?? null;
   const store = storeById(preferredStore);
 
-  // Latest saved list, polled while the dialog is open so an agent's report
+  // Latest run, polled while the dialog is open so an agent's report
   // shows up without a refresh.
   const { data: latest } = useQuery({
     queryKey: ["shopping-list-latest", user?.id],
@@ -91,67 +85,16 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
     refetchInterval: open ? 15_000 : false,
   });
 
-  const saveSnapshot = async (storeId: string | null) => {
-    if (!user || items.length === 0) return;
-    setSaving(true);
-    try {
-      const { data, error } = await supabase
-        .from("shopping_lists")
-        .insert({
-          user_id: user.id,
-          store: storeId,
-          zip_code: zip,
-          range_label: rangeLabel,
-          items: items.map((i) => ({
-            key: i.key,
-            name: i.name,
-            quantity: i.quantity,
-            unit: i.unit,
-            category: i.category,
-            note: i.note,
-            recipes: i.recipes,
-          })),
-          item_count: items.length,
-        })
-        .select("id, store, item_count, status, created_at, result")
-        .single();
-      if (error) throw error;
-      setSaved(data as SavedList);
-      queryClient.invalidateQueries({ queryKey: ["shopping-list-latest"] });
-    } catch (e: unknown) {
-      toast({
-        title: "Couldn't save the list",
-        description: e instanceof Error ? e.message : "Try again in a moment.",
-        variant: "destructive",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // Save once per open, as soon as the profile is known (store may be null).
-  useEffect(() => {
-    if (!open) {
-      savedForOpen.current = false;
-      setSaved(null);
-      return;
-    }
-    if (savedForOpen.current || !user || profile === undefined) return;
-    savedForOpen.current = true;
-    void saveSnapshot(preferredStore);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user, profile]);
-
   const changeStore = async (id: string) => {
     if (!user) return;
-    const { error } = await supabase.from("profiles").update({ preferred_store: id } as never).eq("user_id", user.id);
-    if (error) {
-      toast({ title: "Couldn't save store", description: error.message, variant: "destructive" });
-      return;
-    }
-    queryClient.invalidateQueries({ queryKey: ["profile"] });
-    // Re-save so the agent sees the store the user just picked.
-    await saveSnapshot(id);
+    setSaving(true);
+    try {
+      const { error } = await supabase.from("profiles").update({ preferred_store: id }).eq("user_id", user.id);
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ["profile"] });
+    } catch (e: unknown) {
+      toast({ title: "Couldn't save store", description: e instanceof Error ? e.message : "Try again.", variant: "destructive" });
+    } finally { setSaving(false); }
   };
 
   const copy = async (what: "url" | "prompt" | "list", value: string) => {
@@ -189,7 +132,7 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
         {/* Store */}
         <div className="space-y-1.5">
           <Label htmlFor="shop-store">Preferred store</Label>
-          <Select value={preferredStore ?? ""} onValueChange={changeStore}>
+          <Select value={preferredStore ?? ""} onValueChange={changeStore} disabled={saving}>
             <SelectTrigger id="shop-store" className="h-9">
               <SelectValue placeholder="Choose where you shop" />
             </SelectTrigger>
@@ -203,17 +146,10 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
           </Select>
           <p className="text-xs text-muted-foreground">
             {saving ? (
-              <span className="inline-flex items-center gap-1">
-                <Loader2 className="h-3 w-3 animate-spin" /> Saving your list…
-              </span>
-            ) : saved ? (
-              <span className="inline-flex items-center gap-1">
-                <Check className="h-3 w-3 text-primary" /> List saved for {storeLabel(saved.store)}
-                {zip ? ` near ${zip}` : ""}. Change it in Account settings any time.
-              </span>
-            ) : items.length === 0 ? (
-              "Nothing to buy right now."
-            ) : null}
+              <span className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Saving store…</span>
+            ) : items.length === 0 ? "Nothing to buy right now." : (
+              <>Shopping uses your live grocery list{zip ? ` near ${zip}` : ""}. It is refreshed before shopping.</>
+            )}
           </p>
         </div>
 
@@ -254,7 +190,7 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
             <ShoppingCart className="h-4 w-4 text-primary" /> Shop my list for Chrome
           </p>
           <p className="text-sm text-muted-foreground">
-            Use the Chrome extension on your computer to add matching groceries to your store’s cart.
+            Use the Chrome extension on your computer to check your live list and add only groceries you still need to your store’s cart.
             You review the cart and check out.
           </p>
           <a href="/chrome-extension" target="_blank" rel="noopener noreferrer"
@@ -269,7 +205,7 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
             <Sparkles className="h-4 w-4 text-primary" /> Let Claude fill your cart
           </p>
           <p className="text-sm text-muted-foreground">
-            Claude reads this list, adds each item to your {storeLabel(preferredStore)} cart in your browser, and
+            Claude reads the live list, adds each item to your {storeLabel(preferredStore)} cart in your browser, and
             stops before checkout. Items it puts in the cart are ticked off this list. You review the cart and
             place the order yourself.
           </p>
@@ -291,7 +227,7 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
               <p className="font-medium text-foreground">2. Tell Claude to shop</p>
               <p className="rounded bg-background px-2 py-1.5 text-xs text-muted-foreground">{prompt}</p>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" asChild disabled={!preferredStore}>
+                <Button size="sm" asChild disabled={!preferredStore || saving || items.length === 0}>
                   <a href={claudeUrl} target="_blank" rel="noopener noreferrer">
                     <Bot className="mr-2 h-4 w-4" /> Open Claude
                   </a>

@@ -42,7 +42,7 @@ export const shoppingPrompt = (store: string | null | undefined) => {
   const label = storeLabel(store);
   return (
     `Shop my AI Recipe Manager grocery list at ${label}. ` +
-    `Use the AI Recipe Manager connector to get my saved list, add every item to my ${label} cart in my browser, ` +
+    `Use the AI Recipe Manager connector to get my current live grocery list, add every item to my ${label} cart in my browser, ` +
     `tell me what you couldn't find or substituted, then stop before checkout so I can place the order myself.`
   );
 };

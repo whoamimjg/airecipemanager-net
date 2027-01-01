@@ -13,6 +13,8 @@
 //   - nothing on the user's list is ever hidden or deleted from here.
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { McpServer, StreamableHttpTransport } from "npm:mcp-lite@0.10.0";
+import { readLiveList, listRevision } from "./live-list.ts";
+import { groceryKey } from "../_shared/live-grocery.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -106,7 +108,7 @@ const storeLabel = (id: string | null | undefined) =>
 
 const PLAYBOOK = `You are shopping an AI Recipe Manager grocery list for the user.
 
-1. Call get_shopping_list. It returns the items the user saved with "Shop my list", the store they want, and their ZIP. If it says there is no saved list, ask the user to open airecipemanager.com, go to Grocery List and press "Shop my list", then call it again.
+1. Call get_shopping_list. It calculates the current items to buy, the selected grocery date range, the store they want, and their ZIP. Call it immediately before shopping; if there are no items, stop. Never shop a previously saved list.
 2. Open the store's website in the user's browser (they are already signed in). Search for each item, pick the product that best matches the quantity and unit, and add it to the cart. Prefer store brands when the list does not name a brand. Respect the diet restrictions returned with the list when choosing substitutes.
 3. If an item cannot be found, note it and move on. Never remove an item from the user's list for any reason.
 4. Call report_shopping_result once with what happened: list_id, store, status (in_cart, partial or failed), a cart_url if the site has one, and a per-item status (added, substituted, not_found, skipped) with a short note.
@@ -136,7 +138,7 @@ function storeRules(store: string | null | undefined): string[] {
 }
 
 function groupByCategory(items: ListItem[]) {
-  const groups: Record<string, ListItem[]> = {};
+  const groups: Record<string, ListItem[]> = Object.create(null);
   for (const it of items) {
     const cat = (it.category || "Other").trim() || "Other";
     (groups[cat] ??= []).push(it);
@@ -165,8 +167,9 @@ async function tickItems(shopper: Shopper, items: { key: string; name?: string |
   const wanted = new Set(
     items.flatMap((i) => [i.key, i.name ?? ""]).map((n) => String(n).trim().toLowerCase()).filter(Boolean),
   );
-  const { data: manual } = await supabase.from("grocery_items").select("id, name").eq("is_checked", false);
-  const ids = (manual ?? []).filter((m) => wanted.has(String(m.name).trim().toLowerCase())).map((m) => m.id);
+  const { data: manual, error: manualError } = await supabase.from("grocery_items").select("id, name").eq("is_checked", false);
+  if (manualError) throw new Error(manualError.message);
+  const ids = (manual ?? []).filter((m) => wanted.has(groceryKey(String(m.name))) || wanted.has(String(m.name).trim().toLowerCase())).map((m) => m.id);
   if (ids.length > 0) {
     const { error: e2 } = await supabase.from("grocery_items").update({ is_checked: true }).in("id", ids);
     if (e2) throw new Error(e2.message);
@@ -183,71 +186,49 @@ function buildServer(shopper: Shopper) {
 
   mcp.tool("get_shopping_list", {
     description:
-      "Get the grocery list the user saved with the 'Shop my list' button in AI Recipe Manager, " +
-      "plus the store they want to shop at, their ZIP code and diet restrictions. Call this first. " +
-      "Items are grouped by store aisle. Never remove items from the user's list; if something " +
-      "cannot be bought, report it with report_shopping_result instead. The agent must never place " +
-      "the order or enter payment details; the user checks out themselves.",
+      "Calculate the LIVE main grocery list: current meal plan, manual additions, inventory, " +
+      "checked and removed items, overrides and selected dates. Call immediately before shopping. " +
+      "Items are grouped by aisle. Never place an order yourself. A prepared list ID is only a report record, not a source of future shopping items.",
     inputSchema: {
       type: "object",
       properties: {
-        list_id: { type: "string", description: "A specific saved list. Defaults to the most recent one." },
+        prepare_run: { type: "boolean", description: "Create a report record for this run (default true). False returns a read-only live preview." },
+        expected_revision: { type: "string", description: "If supplied, prepare only if this matches the current live preview. A changed list returns a preview to review again." },
+        timezone: { type: "string", description: "IANA timezone of the shopper's browser. If omitted use the account timezone." },
       },
     },
-    handler: async (args: { list_id?: string }) => {
-      let query = supabase
-        .from("shopping_lists")
-        .select("id, store, zip_code, range_label, items, item_count, status, result, created_at")
-        .order("created_at", { ascending: false })
-        .limit(1);
-      if (args?.list_id) query = query.eq("id", args.list_id);
-      const { data: rows, error } = await query;
-      if (error) throw new Error(error.message);
-
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("display_name, preferred_store, zip_code, diet_restrictions, household_size")
-        .maybeSingle();
-
-      const list = rows?.[0];
-      if (!list) {
-        return text({
-          saved_list: null,
-          message:
-            "No saved list yet. Ask the user to open airecipemanager.com → Grocery List and press " +
-            "\"Shop my list\", then call get_shopping_list again.",
-          shopper: {
-            account_email: shopper.email,
-            preferred_store: profile?.preferred_store ?? null,
-            preferred_store_label: storeLabel(profile?.preferred_store),
-            zip_code: profile?.zip_code ?? null,
-          },
-        });
+    handler: async (args: { prepare_run?: boolean; expected_revision?: string; timezone?: string }) => {
+      const live = await readLiveList(supabase, shopper.id, args?.timezone);
+      const { items, profile, window } = live;
+      const revision = await listRevision(live);
+      const changed = !!args?.expected_revision && args.expected_revision !== revision;
+      const store = profile.preferred_store ?? null;
+      const zip = profile.zip_code ?? null;
+      // Only create a record when the caller is about to shop, not when a panel
+      // refreshes. Historical shopping_lists are never read as input here.
+      let listId: string | null = null;
+      if (args?.prepare_run !== false && !changed && items.length > 0) {
+        const { data, error } = await supabase.from("shopping_lists").insert({
+          user_id: shopper.id, store, zip_code: zip, range_label: window.label,
+          items, item_count: items.length,
+        }).select("id").single();
+        if (error || !data) throw new Error(error?.message ?? "Couldn't prepare the live grocery list");
+        listId = data.id;
       }
-
-      const items = (Array.isArray(list.items) ? list.items : []) as ListItem[];
-      const store = list.store ?? profile?.preferred_store ?? null;
       return text({
-        list_id: list.id,
-        saved_at: list.created_at,
-        status: list.status,
-        store,
-        store_label: storeLabel(store),
-        zip_code: list.zip_code ?? profile?.zip_code ?? null,
-        planned_for: list.range_label ?? null,
-        item_count: items.length,
-        items_by_aisle: groupByCategory(items),
+        live: true, revision, changed, list_id: listId, saved_at: new Date().toISOString(),
+        status: listId ? "ready" : "preview", store, store_label: storeLabel(store), zip_code: zip,
+        planned_for: window.label, item_count: items.length, items_by_aisle: groupByCategory(items),
         shopper: {
           account_email: shopper.email,
-          first_name: (profile?.display_name ?? "").split(" ")[0] || null,
-          diet_restrictions: profile?.diet_restrictions ?? [],
-          household_size: profile?.household_size ?? null,
+          first_name: (profile.display_name ?? "").split(" ")[0] || null,
+          diet_restrictions: profile.diet_restrictions ?? [], household_size: profile.household_size ?? null,
         },
-        previous_result: list.result ?? null,
+        previous_result: null,
         rules: [
-          "Add items to the cart; never place the order or enter payment details.",
-          "Never remove items from the user's list. Report anything you cannot find.",
-          "Call report_shopping_result when done; items it marks added or substituted are ticked off the list for the user.",
+          "Add only these items to the cart; never place the order or enter payment details.",
+          "Stop if the list is empty or changed. Review the live list before shopping.",
+          "Call report_shopping_result when done with the prepared list_id.",
           ...storeRules(store),
         ],
       });
@@ -287,6 +268,7 @@ function buildServer(shopper: Shopper) {
       required: ["list_id", "status", "items"],
       properties: {
         list_id: { type: "string" },
+        timezone: { type: "string", description: "IANA timezone used when preparing the live list." },
         store: { type: "string", description: "Store id or name actually shopped." },
         status: { type: "string", enum: ["in_cart", "partial", "failed"] },
         cart_url: { type: "string", description: "Link to the cart or order review page, if the site has one." },
@@ -310,6 +292,7 @@ function buildServer(shopper: Shopper) {
     },
     handler: async (args: {
       list_id: string;
+      timezone?: string;
       store?: string;
       status: "in_cart" | "partial" | "failed";
       cart_url?: string;
@@ -336,23 +319,25 @@ function buildServer(shopper: Shopper) {
         })),
         reported_at: new Date().toISOString(),
       };
-      const { data, error } = await supabase
-        .from("shopping_lists")
-        .update({ status: args.status, result, updated_at: new Date().toISOString() })
-        .eq("id", args.list_id)
-        .select("id, items")
-        .maybeSingle();
-      if (error) throw new Error(error.message);
-      if (!data) throw new Error("No saved list with that id for this user");
-
-      // What went into the cart is as good as bought for the list: tick it off
-      // so the web and the apps show it under Bought instead of To buy.
+      const { data, error } = await supabase.from("shopping_lists").select("id, items").eq("id", args.list_id).eq("user_id", shopper.id).maybeSingle();
+      if (error || !data) throw new Error(error?.message ?? "No prepared list with that id for this user");
       const snapshot = (Array.isArray(data.items) ? data.items : []) as ListItem[];
       const nameByKey = new Map(snapshot.map((i) => [i.key, i.name]));
-      const inCart = result.items
-        .filter((i) => i.status === "added" || i.status === "substituted")
-        .map((i) => ({ key: i.key, name: nameByKey.get(i.key) ?? i.key }));
-      const ticked = await tickItems(shopper, inCart);
+      if (result.items.some(i => !nameByKey.has(i.key))) throw new Error("Shopping report includes an item that was not on the prepared list");
+      // A run may stop because the live list changed. Do not tick a new/revised
+      // requirement just because an earlier quantity was added to the cart.
+      const current = await readLiveList(supabase, shopper.id, args.timezone);
+      const liveByKey = new Map(current.items.map(item => [item.key, item]));
+      const beforeByKey = new Map(snapshot.map(item => [item.key, item]));
+      const inCart = result.items.filter(i => i.status === "added" || i.status === "substituted");
+      const unchanged = inCart.filter(i => {
+        const before = beforeByKey.get(i.key);
+        const live = liveByKey.get(i.key);
+        return !!before && !!live && before.name === live.name && (before.quantity ?? "") === live.quantity && (before.unit ?? "") === live.unit && (before.note ?? "") === live.note;
+      }).map(i => ({ key: i.key, name: nameByKey.get(i.key) ?? i.key }));
+      const { error: updateError } = await supabase.from("shopping_lists").update({ status: args.status, result, updated_at: new Date().toISOString() }).eq("id", data.id).eq("user_id", shopper.id);
+      if (updateError) throw new Error(updateError.message);
+      const ticked = await tickItems(shopper, unchanged);
 
       return text({
         ok: true,
@@ -360,8 +345,9 @@ function buildServer(shopper: Shopper) {
         status: args.status,
         in_cart: inCart.length,
         ticked_off_list: ticked.ticked_keys,
+        not_ticked_changed: inCart.length - unchanged.length,
         not_found: result.items.filter((i) => i.status === "not_found").length,
-        next_step: "Tell the user the cart is ready for them to review and place the order, and that those items are now ticked off their list. Do not check out.",
+        next_step: "Tell the user the cart is ready for review. Matching items were ticked off; any changed or removed items were not ticked. Do not check out.",
       });
     },
   });
