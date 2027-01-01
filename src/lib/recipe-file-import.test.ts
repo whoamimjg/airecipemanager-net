@@ -71,3 +71,43 @@ describe("recipe file import", () => {
     expect(toRecipeInsert(result.recipes[0], "owner").user_id).toBe("owner");
   });
 });
+
+describe("Plan to Eat import", () => {
+  const headings = ["Title", "Course", "Cuisine", "Description", "Source", "Url", "Url Host", "Prep Time", "Cook Time", "Servings", "Yield", "Ingredients", "Directions", "Tags", "Rating", "Public Url", "Photo Url", "Private", "Calories"];
+  const values = ["Sample curry", "Main Course", "Indian", "A test recipe", "https://example.com/curry", "https://example.com/curry", "example.com", "5", "15", "4", "4 bowls", "1 cup rice\n2 cloves garlic, minced", 'Stir in the rice.\nCover with a "lid".', "easy, dinner", "5", "https://app.plantoeat.com/recipes/123", "https://example.com/photo.jpg", "no", "100"];
+  const encode = (v: string, delimiter: string) => v.includes(delimiter) || /["\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  const table = (delimiter: string, row = values) => headings.join(delimiter) + "\r\n" + row.map(v => encode(v, delimiter)).join(delimiter) + "\r\n";
+  it.each([",", "\t"])("reads the full exporter column layout with %j delimiter", delimiter => {
+    const result = parseRecipeCsv(table(delimiter));
+    expect(result.warnings[0]).toContain("Plan to Eat export detected");
+    expect(result.recipes).toHaveLength(1);
+    expect(recipeIssues(result.recipes[0])).toEqual([]);
+    expect(toRecipeInsert(result.recipes[0], "owner")).toMatchObject({
+      title: "Sample curry", category: "Dinner", description: "A test recipe\n\nYield: 4 bowls",
+      prep_time: 5, cook_time: 15, servings: 4, rating: 5, source_url: "https://example.com/curry",
+      image_url: "https://example.com/photo.jpg", tags: ["easy", "dinner"],
+      ingredients: [expect.objectContaining({ quantity: "1", name: "rice" }), expect.objectContaining({ name: "garlic, minced" })],
+      instructions: [{ text: "Stir in the rice.", image_url: "" }, { text: 'Cover with a "lid".', image_url: "" }],
+    });
+  });
+  it("automatically recognizes a pasted TSV even in text mode", () => {
+    expect(parseRecipeText(table("\t")).recipes[0].title).toBe("Sample curry");
+  });
+  it("preserves source names while preferring URL and uses numeric yield only as a fallback", () => {
+    const row = [...values];
+    row[4] = "My cookbook"; row[9] = ""; row[10] = "6 servings";
+    const recipe = parseRecipeCsv(table("\t", row)).recipes[0];
+    expect(toRecipeInsert(recipe, "owner")).toMatchObject({ servings: 6, source_url: "https://example.com/curry", description: "A test recipe\n\nSource: My cookbook" });
+  });
+  it("keeps recipes with missing directions for review without inventing them", () => {
+    const row = [...values]; row[12] = "";
+    const result = parseRecipeCsv(table("\t", row));
+    expect(result.recipes).toHaveLength(1);
+    expect(recipeIssues(result.recipes[0])).toContain("Instructions are required");
+    expect(result.warnings.some(warning => warning.includes("missing ingredients or directions"))).toBe(true);
+  });
+  it("does not let tabs within quoted CSV fields trigger TSV parsing", () => {
+    const rows = parseRecipeCsv('Title,Ingredients,Directions\nSoup,"1 carrot\tchopped",Cook').recipes;
+    expect(rows[0].ingredients).toBe("1 carrot\tchopped");
+  });
+});
