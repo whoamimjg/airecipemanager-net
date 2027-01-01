@@ -16,11 +16,12 @@ export interface FileRecipe {
   source_url: string;
   image_url: string;
   tags: string;
+  rating: string;
 }
 
 const emptyRecipe = (): FileRecipe => ({
   title: "", description: "", ingredients: "", instructions: "", prep_time: "",
-  cook_time: "", servings: "", category: "", source_url: "", image_url: "", tags: "",
+  cook_time: "", servings: "", category: "", source_url: "", image_url: "", tags: "", rating: "",
 });
 
 const aliases: Record<keyof FileRecipe, string[]> = {
@@ -31,20 +32,22 @@ const aliases: Record<keyof FileRecipe, string[]> = {
   prep_time: ["preptime", "preparationtime", "preptimeminutes", "prepminutes"],
   cook_time: ["cooktime", "cookingtime", "cooktimeminutes", "cookminutes"],
   servings: ["servings", "yield", "serves", "portions"],
-  category: ["category", "mealtype", "recipecategory"],
+  category: ["category", "mealtype", "recipecategory", "course"],
   source_url: ["sourceurl", "source", "url", "recipeurl", "link"],
   image_url: ["imageurl", "photourl", "image", "photo"],
   tags: ["tags", "keywords"],
+  rating: ["rating", "stars"],
 };
 
+const headerKey = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
 const keyFor = (header: string) => {
-  const normalized = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalized = headerKey(header);
   return (Object.keys(aliases) as (keyof FileRecipe)[]).find(key => aliases[key].includes(normalized));
 };
 
-// CSV with quoted commas, embedded newlines and doubled quotation marks.
+// CSV/TSV with quoted delimiters, embedded newlines and doubled quotation marks.
 // Reject malformed quoting rather than silently shifting recipe fields.
-export function csvRows(input: string): string[][] {
+export function csvRows(input: string, delimiter: "," | "\t" = ","): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], field = "", quoted = false, closed = false;
   const finishField = () => { row.push(field); field = ""; closed = false; };
@@ -55,13 +58,13 @@ export function csvRows(input: string): string[][] {
       if (ch === '"' && input[i + 1] === '"') { field += '"'; i++; }
       else if (ch === '"') { quoted = false; closed = true; }
       else field += ch;
-    } else if (ch === ",") finishField();
+    } else if (ch === delimiter) finishField();
     else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && input[i + 1] === "\n") i++;
       finishRow();
     } else if (ch === '"' && !field && !closed) quoted = true;
     else if (closed && (ch === " " || ch === "\t")) continue;
-    else if (closed || ch === '"') throw new Error("Invalid CSV quoting. Check the export or use the template.");
+    else if (closed || ch === '"') throw new Error("Invalid table quoting. Check the export or use the template.");
     else field += ch;
   }
   if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
@@ -91,31 +94,86 @@ function listText(value: string, field: "ingredients" | "instructions"): string 
 
 export interface ImportResult { recipes: FileRecipe[]; warnings: string[] }
 
-export function parseRecipeCsv(input: string): ImportResult {
-  const rows = csvRows(input.replace(/^\uFEFF/, ""));
-  if (rows.length < 2) throw new Error("The CSV must contain a header and at least one recipe.");
-  const headers = rows.shift()!.map(keyFor);
-  if (!headers.includes("title") || !headers.includes("ingredients") || !headers.includes("instructions")) {
-    throw new Error("CSV columns must include Title (or Name), Ingredients, and Instructions (or Directions).");
+// Inspect only the header so tabs within a quoted ingredient or description
+// never change the delimiter of an ordinary comma-separated CSV.
+function tableDelimiter(input: string): "," | "\t" {
+  let quoted = false;
+  for (const ch of input.replace(/^\uFEFF/, "")) {
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === "\t") return "\t";
+    else if (!quoted && (ch === "\n" || ch === "\r")) break;
   }
+  return ",";
+}
+
+export function looksLikeRecipeTable(input: string): boolean {
+  const header = input.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0];
+  try {
+    const keys = csvRows(header, tableDelimiter(header))[0]?.map(keyFor) ?? [];
+    return keys.includes("title") && (keys.includes("ingredients") || keys.includes("instructions"));
+  } catch { return false; }
+}
+
+export function parseRecipeCsv(input: string): ImportResult {
+  const rows = csvRows(input.replace(/^\uFEFF/, ""), tableDelimiter(input));
+  if (rows.length < 2) throw new Error("The table must contain a header and at least one recipe.");
+  const raw = rows.shift()!;
+  const normalized = raw.map(headerKey);
+  const headers = raw.map(keyFor);
+  if (!headers.includes("title") || !headers.includes("ingredients") || !headers.includes("instructions")) {
+    throw new Error("CSV or TSV columns must include Title (or Name), Ingredients, and Instructions (or Directions).");
+  }
+
+  // Plan to Eat exports both Source/Url and Servings/Yield. Those are
+  // different concepts, not duplicate columns. Detect its header signature
+  // and explicitly map the primary fields; no guessing for other exports.
+  const planToEat = ["course", "urlhost", "publicurl", "photourl", "private"].every(key => normalized.includes(key));
+  const sourceIndex = normalized.indexOf("source");
+  const urlIndex = normalized.indexOf("url");
+  const servingsIndex = normalized.indexOf("servings");
+  const yieldIndex = normalized.indexOf("yield");
+  const specialSource = planToEat && sourceIndex >= 0 && urlIndex >= 0;
+  const specialYield = planToEat && servingsIndex >= 0 && yieldIndex >= 0;
+  if (specialSource) headers[sourceIndex] = undefined;
+  if (specialYield) headers[yieldIndex] = undefined;
   const used = headers.filter(Boolean);
-  if (new Set(used).size !== used.length) throw new Error("Multiple CSV columns map to the same recipe field.");
+  if (new Set(normalized.filter(Boolean)).size !== normalized.filter(Boolean).length || new Set(used).size !== used.length) {
+    throw new Error("Multiple CSV columns map to the same recipe field.");
+  }
   if (rows.length > MAX_IMPORT_RECIPES) throw new Error(`Import up to ${MAX_IMPORT_RECIPES} recipes per file.`);
   const recipes = rows.map((row, i) => {
-    if (row.length !== headers.length) throw new Error(`CSV recipe row ${i + 2} has the wrong number of columns.`);
+    if (row.length !== headers.length) throw new Error(`Recipe row ${i + 2} has the wrong number of columns.`);
     const recipe = emptyRecipe();
     headers.forEach((key, index) => {
       if (key) recipe[key] = row[index].trim();
     });
+    const appendNote = (label: string, value: string) => {
+      recipe.description += (recipe.description ? "\n\n" : "") + label + ": " + value;
+    };
+    if (specialSource) {
+      const source = row[sourceIndex].trim();
+      if (!recipe.source_url && safeUrl(source)) recipe.source_url = source;
+      else if (source && source !== recipe.source_url) appendNote("Source", source);
+    }
+    if (specialYield) {
+      const yieldText = row[yieldIndex].trim();
+      if (!recipe.servings && servingCount(yieldText) !== null) recipe.servings = yieldText;
+      else if (yieldText && (servingCount(yieldText) === null || servingCount(yieldText) !== servingCount(recipe.servings))) appendNote("Yield", yieldText);
+    }
     recipe.ingredients = listText(recipe.ingredients, "ingredients");
     recipe.instructions = listText(recipe.instructions, "instructions");
     return recipe;
   });
-  const warnings = headers.some(key => !key) ? ["Unrecognized CSV columns were not imported. Review the recipes before saving."] : [];
+  const warnings: string[] = [];
+  if (planToEat) warnings.push("Plan to Eat export detected. Course, source links, photo links, servings, tags, and ratings are supported. Nutrition, privacy, and export timestamps are not imported.");
+  else if (headers.some(key => !key)) warnings.push("Unrecognized CSV columns were not imported. Review the recipes before saving.");
+  if (recipes.some(recipe => !recipe.ingredients || !recipe.instructions)) warnings.push("Some recipes are missing ingredients or directions. Complete them in the preview before selecting them.");
+  if (/[‚Ä][Äìîôúù]|¬[ΩÆ]|√±/.test(input)) warnings.push("Some characters in the export appear to have been corrupted before import. Review the text before saving.");
   return { recipes, warnings };
 }
 
 export function parseRecipeText(input: string): ImportResult {
+  if (looksLikeRecipeTable(input)) return parseRecipeCsv(input);
   const blocks = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
     .split(/^\s*(?:-{3,}|={3,})\s*$/m).map(block => block.trim()).filter(Boolean);
   if (!blocks.length) throw new Error("Enter at least one recipe.");
@@ -182,6 +240,7 @@ export function recipeIssues(recipe: FileRecipe): string[] {
   if (recipe.prep_time.trim() && minutes(recipe.prep_time) === null) issues.push("Enter valid prep time");
   if (recipe.cook_time.trim() && minutes(recipe.cook_time) === null) issues.push("Enter valid cook time");
   if (recipe.servings.trim() && servingCount(recipe.servings) === null) issues.push("Enter a whole number of servings");
+  if (recipe.rating.trim() && !/^[1-5]$/.test(recipe.rating.trim())) issues.push("Rating must be a whole number from 1 to 5");
   if (recipe.source_url.trim() && safeUrl(recipe.source_url) === null) issues.push("Source must be an HTTP or HTTPS URL");
   if (recipe.image_url.trim() && safeUrl(recipe.image_url) === null) issues.push("Image must be an HTTP or HTTPS URL");
   return issues;
@@ -212,6 +271,7 @@ export function toRecipeInsert(recipe: FileRecipe, userId: string): Database["pu
     source_url: safeUrl(recipe.source_url),
     image_url: safeUrl(recipe.image_url),
     tags: recipe.tags.split(/[,;\n]/).map(tag => tag.trim()).filter(Boolean),
+    rating: recipe.rating.trim() ? Number(recipe.rating.trim()) : null,
     is_ai_generated: false,
   };
 }
