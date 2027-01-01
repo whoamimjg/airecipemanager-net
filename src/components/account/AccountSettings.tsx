@@ -13,7 +13,7 @@ import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { STORES } from "@/lib/stores";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { Camera, Save, Trash2, LogOut, Lock, Crown, Check, Clock, CreditCard, Calendar, Loader2, MessageSquare, BookOpen, Settings, Smartphone } from "lucide-react";
+import { Camera, Save, Trash2, LogOut, Lock, Crown, Check, Clock, CreditCard, Calendar, Loader2, MessageSquare, BookOpen, Settings, Smartphone, FileUp } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { isSandboxBilling, purchasePlan, webManagementUrl, type PaidPlan } from "@/lib/revenuecat";
@@ -22,6 +22,8 @@ import CalendarSync from "@/components/account/CalendarSync";
 import FeedbackForm from "@/components/account/FeedbackForm";
 import KnowledgeBase from "@/components/account/KnowledgeBase";
 import BlogEmailsSetting from "@/components/account/BlogEmailsSetting";
+import RecipeFileImport from "@/components/account/RecipeFileImport";
+import { isNative } from "@/lib/native";
 
 const DIET_GROUPS: { label: string; options: string[] }[] = [
   {
@@ -393,10 +395,13 @@ const AccountSettings = () => {
 
   return (
     <Tabs defaultValue="settings" className="space-y-4">
-      <TabsList className="bg-muted">
+      <TabsList className="bg-muted max-w-full flex-wrap h-auto justify-start">
         <TabsTrigger value="settings" className="gap-1.5 text-xs sm:text-sm">
           <Settings className="h-4 w-4" /> <span className="hidden sm:inline">Settings</span>
         </TabsTrigger>
+        {!isNative() && <TabsTrigger value="import" className="gap-1.5 text-xs sm:text-sm">
+          <FileUp className="h-4 w-4" /> Import Recipes
+        </TabsTrigger>}
         <TabsTrigger value="feedback" className="gap-1.5 text-xs sm:text-sm">
           <MessageSquare className="h-4 w-4" /> <span className="hidden sm:inline">Feedback</span>
         </TabsTrigger>
@@ -404,6 +409,8 @@ const AccountSettings = () => {
           <BookOpen className="h-4 w-4" /> <span className="hidden sm:inline">Knowledge Base</span>
         </TabsTrigger>
       </TabsList>
+
+      {!isNative() && <TabsContent value="import"><RecipeFileImport /></TabsContent>}
 
       <TabsContent value="feedback">
         <FeedbackForm />
