@@ -15,6 +15,7 @@
 //   - When `recipeId` is given the result is also written back to that recipe,
 //     using the CALLER's JWT so RLS still enforces ownership.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { requireUser } from "../_shared/require-user.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -509,6 +510,9 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
 
+  const auth = await requireUser(req, corsHeaders);
+  if (auth instanceof Response) return auth;
+
   try {
     if (!FDC_API_KEY) {
       return json({ error: "FDC_API_KEY is not configured" }, 500);
@@ -517,6 +521,9 @@ Deno.serve(async (req) => {
     const { ingredients, servings, recipeId } = await req.json();
     if (!Array.isArray(ingredients) || ingredients.length === 0) {
       return json({ error: "ingredients array is required" }, 400);
+    }
+    if (ingredients.length > 80) {
+      return json({ error: "Too many ingredients" }, 400);
     }
 
     // Normalize both stored shapes, dropping section headings.

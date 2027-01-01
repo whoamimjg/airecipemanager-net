@@ -1,3 +1,8 @@
+# Local env files. Never commit secrets. `.env` used to be tracked; keep it ignored.
+.env
+.env.*
+!.env.example
+
 # Logs
 logs
 *.log

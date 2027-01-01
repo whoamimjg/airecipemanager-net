@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
 import { MCP_SERVER_URL, SKILL_URL, STORES, shoppingPrompt, storeById, storeLabel } from "@/lib/stores";
+import { safeHttpUrl } from "@/lib/safe-url";
 import { Bot, Check, Copy, ExternalLink, Loader2, ShoppingCart, Sparkles } from "lucide-react";
 
 /** One row of the "To buy" list, as saved for an agent to shop from. */
@@ -235,9 +236,9 @@ const ShopMyListDialog = ({ open, onOpenChange, items, rangeLabel, listText }: P
                   : ""}
               </p>
             ) : null}
-            {result.cart_url ? (
+            {safeHttpUrl(result.cart_url) ? (
               <a
-                href={result.cart_url}
+                href={safeHttpUrl(result.cart_url)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-2 inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline"

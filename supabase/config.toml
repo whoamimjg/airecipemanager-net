@@ -12,9 +12,9 @@ verify_jwt = false
 [functions.calendar-feed]
 verify_jwt = false
 
-# Already deployed without the gate; recorded so a deploy doesn't change it.
+# Nutrition lookups spend the USDA API key, so require a caller JWT.
 [functions.compute-nutrition]
-verify_jwt = false
+verify_jwt = true
 
 # The MCP server for AI agents. Unauthenticated requests must reach the function
 # so it can answer 401 + WWW-Authenticate, which is how MCP clients discover the

@@ -8,9 +8,8 @@ screenshots. Writes to **one** account and nothing else.
 The seed needs the service-role key — RLS blocks writing another user's rows
 with the anon key.
 
-**Do not put it in `.env`.** `.env` is tracked by git in this repo, so a key
-placed there would be committed. Export it in your shell instead; the script
-refuses to run if it finds the key in `.env`.
+**Do not put it in `.env`.** Keep secrets in the shell or in gitignored
+`.env.local`. The script refuses to run if it finds the key in `.env`.
 
 ```bash
 export SUPABASE_SERVICE_ROLE_KEY='...'      # Supabase dashboard > Project Settings > API

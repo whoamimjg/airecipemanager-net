@@ -13,6 +13,7 @@ import { ArrowLeft, Plus, X, Loader2, Save, Upload, ImageIcon } from "lucide-rea
 import { toast } from "sonner";
 import { haptics } from "@/lib/native";
 import { recipeSaveErrorMessage } from "@/lib/planLimit";
+import { safeHttpUrl } from "@/lib/safe-url";
 
 interface RecipeFormProps {
   recipe?: {
@@ -194,8 +195,8 @@ const RecipeForm = ({ recipe, isNew, onClose }: RecipeFormProps) => {
         prep_time: prepTime ? parseInt(prepTime) : null,
         cook_time: cookTime ? parseInt(cookTime) : null,
         servings: servings ? parseInt(servings) : null,
-        source_url: sourceUrl || null,
-        image_url: imageUrl || null,
+        source_url: sourceUrl ? safeHttpUrl(sourceUrl) : null,
+        image_url: imageUrl ? safeHttpUrl(imageUrl) : null,
         ingredients: ingredients
           .filter((ing) => ing.heading !== undefined ? ing.heading.trim() : (ing.name.trim() || ing.quantity.trim()))
           .map((ing) =>

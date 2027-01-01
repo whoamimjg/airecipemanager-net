@@ -28,6 +28,7 @@ import ShareRecipeButton from "./ShareRecipeButton";
 import PlanRecipeButton from "./PlanRecipeButton";
 import NutritionPanel, { type Nutrition } from "./NutritionPanel";
 import { normalizeRecipeCategory } from "@/lib/recipe-categories";
+import { safeHttpUrl } from "@/lib/safe-url";
 
 interface Recipe {
   id: string;
@@ -150,9 +151,9 @@ const RecipeDetailDialog = ({ recipe, open, onOpenChange, onCloseAutoFocus, show
               <Users className="h-3.5 w-3.5" /> {recipe.servings} servings
             </span>
           )}
-          {recipe.source_url && (
+          {safeHttpUrl(recipe.source_url) && (
             <a
-              href={recipe.source_url}
+              href={safeHttpUrl(recipe.source_url)!}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 text-primary hover:underline"

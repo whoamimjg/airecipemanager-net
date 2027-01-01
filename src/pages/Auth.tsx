@@ -10,6 +10,7 @@ import { ChefHat, Mail, Lock, User, ArrowLeft, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import Turnstile, { TURNSTILE_SITE_KEY, type TurnstileHandle } from "@/components/auth/Turnstile";
+import { safeAppPath } from "@/lib/safe-url";
 
 const Auth = () => {
   const [searchParams] = useSearchParams();
@@ -31,7 +32,7 @@ const Auth = () => {
 
   useEffect(() => {
     if (!user) return;
-    const stored = sessionStorage.getItem("postLoginNext");
+    const stored = safeAppPath(sessionStorage.getItem("postLoginNext"));
     sessionStorage.removeItem("postLoginNext");
     navigate(nextPath ?? stored ?? "/dashboard", { replace: true });
   }, [user, navigate, nextPath]);
