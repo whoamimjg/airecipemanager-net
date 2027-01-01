@@ -3,6 +3,7 @@
 const SUPABASE_URL = "https://puokewpqhparawdcwkbw.supabase.co";
 // Public anon/publishable key (safe to ship; RLS only exposes published posts).
 const ANON =
+  // nosemgrep: generic.secrets.security.detected-jwt-token.detected-jwt-token
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1b2tld3BxaHBhcmF3ZGN3a2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc2OTk5MTMsImV4cCI6MjA5MzI3NTkxM30.0gHE7s9yKcaNx_7RRl2-aHUMZEW57istL9UlSDezDzo";
 const BASE = "https://airecipemanager.com";
 

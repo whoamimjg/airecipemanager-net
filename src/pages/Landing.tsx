@@ -122,7 +122,7 @@ const JSON_LD = {
       offers: plans.map((p) => ({
         "@type": "Offer",
         name: `${p.name} plan`,
-        price: p.price.replace("$", ""),
+        price: p.price.replace(/^\$/, ""),
         priceCurrency: "USD",
       })),
     },

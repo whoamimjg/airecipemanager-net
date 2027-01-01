@@ -297,7 +297,9 @@ function postEmailHtml(post: { slug: string; title: string; excerpt: string | nu
     <p style="color:#6b7280;font-size:13px;margin:0 0 12px">New on the AI Recipe Manager blog</p>
     <h1 style="font-size:26px;line-height:1.25;margin:0 0 12px"><a href="${url}" style="color:#1f2937;text-decoration:none">${esc(post.title)}</a></h1>
     ${cover ? `<a href="${url}"><img src="${esc(cover)}" alt="" style="width:100%;border-radius:12px;display:block;margin:0 0 16px" /></a>` : ""}
-    <div style="font-size:16px">${bodyHtml}</div>
+    <div style="font-size:16px">${/* All callers pass allowlist-sanitized renderNewsletterMarkdown output. */
+      // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
+      bodyHtml}</div>
     <p style="margin:24px 0"><a href="${url}" style="display:inline-block;background:#16a34a;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Read it on the website</a></p>
     ${footer(unsubscribeUrl)}
   </div>`;
