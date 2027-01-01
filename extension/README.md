@@ -49,7 +49,10 @@ npm run check:extension     # tsc type-check
 
 Load it unpacked: chrome://extensions → Developer mode → Load unpacked → `extension/dist`.
 The manifest carries the public key, so the unpacked id is always
-`dillgnbahmjedhhgihmefdbgaknenhgh`, which is what the OAuth client's redirect URI expects.
+`dillgnbahmjedhhgihmefdbgaknenhgh`. The production OAuth client is currently registered for
+`https://pbhbfjmnhadhnfanahelnjhilaopclmk.chromiumapp.org/` (the installed extension ID).
+The unpacked build has a different callback URL; use a separately configured development OAuth
+client/environment when testing it. Do not weaken the exact production redirect URI allowlist.
 Private key: `~/keystores/airecipemanager-extension.pem` (not in git); OAuth client id
 `1c76f628-c1af-4f4e-aaae-afa37ca6fb72`.
 
