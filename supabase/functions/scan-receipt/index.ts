@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { requireUser } from "../_shared/require-user.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -23,6 +24,9 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
+  const auth = await requireUser(req, corsHeaders);
+  if (auth instanceof Response) return auth;
+
   try {
     const body = await req.json();
     const file_base64: string | undefined = body.file_base64 ?? body.image_base64;
@@ -33,6 +37,13 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ error: "file_base64 or receipt_text is required" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if ((file_base64 && file_base64.length > 8_000_000) || (receipt_text && receipt_text.length > 60_000)) {
+      return new Response(
+        JSON.stringify({ error: "Receipt payload is too large" }),
+        { status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 

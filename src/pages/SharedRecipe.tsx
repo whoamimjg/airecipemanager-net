@@ -9,6 +9,7 @@ import StarRating from "@/components/recipes/StarRating";
 import ShareBar from "@/components/share/ShareBar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { normalizeRecipeCategory } from "@/lib/recipe-categories";
+import { safeHttpUrl } from "@/lib/safe-url";
 
 const SharedRecipe = () => {
   const { id } = useParams<{ id: string }>();
@@ -88,8 +89,8 @@ const SharedRecipe = () => {
               <Users className="h-3.5 w-3.5" /> {recipe.servings} servings
             </span>
           )}
-          {recipe.source_url && (
-            <a href={recipe.source_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-primary hover:underline">
+          {safeHttpUrl(recipe.source_url) && (
+            <a href={safeHttpUrl(recipe.source_url)!} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-primary hover:underline">
               <ExternalLink className="h-3.5 w-3.5" /> Source
             </a>
           )}

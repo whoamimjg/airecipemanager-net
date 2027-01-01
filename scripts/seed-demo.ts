@@ -87,15 +87,15 @@ const localEnv = readEnvFile(".env.local");
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || localEnv.VITE_SUPABASE_URL || fileEnv.VITE_SUPABASE_URL;
 
-// Never from .env — that file IS tracked here, so a key placed there would be
-// committed. The guard below turns that trap into a loud failure.
+// Never from .env. Prefer the shell or .env.local (gitignored). The guard below
+// refuses to run if a service-role key is sitting in .env.
 const SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY || localEnv.SUPABASE_SERVICE_ROLE_KEY;
 
 if (fileEnv.SUPABASE_SERVICE_ROLE_KEY) {
   die(
-    "SUPABASE_SERVICE_ROLE_KEY is present in .env — and .env is tracked by git\n" +
-    "    in this repo, so that key is one commit away from being published.\n\n" +
+    "SUPABASE_SERVICE_ROLE_KEY is present in .env.\n" +
+    "    Keep the service-role key out of dotenv files that might be committed.\n\n" +
     "    Remove it from .env and export it in your shell instead:\n\n" +
     "      export SUPABASE_SERVICE_ROLE_KEY='...'\n\n" +
     "    If it has already been committed, rotate it in the Supabase dashboard.",
@@ -636,7 +636,7 @@ async function main() {
       "      echo \"SUPABASE_SERVICE_ROLE_KEY='<key>'\" >> .env.local\n\n" +
       "    Or export it for this shell only:\n\n" +
       "      export SUPABASE_SERVICE_ROLE_KEY='<key>'\n\n" +
-      "    Never put it in .env — that file is tracked by git.",
+      "    Never put it in .env.",
     );
   }
 
