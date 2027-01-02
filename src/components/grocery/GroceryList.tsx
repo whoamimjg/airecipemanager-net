@@ -1,9 +1,10 @@
 import { renderGroceryPrint } from "@/lib/grocery-print";
-import { STORE_CATEGORIES, canonicalCategory, aisleIcons, resolveAisle } from "@/lib/grocery-aisles";
+import { STORE_CATEGORIES, canonicalCategory, aisleIcons } from "@/lib/grocery-aisles";
 import { useCategories, foodKey } from "./useAisles";
 import GroceryLists from "./GroceryLists";
 import { useState, useMemo, useEffect } from "react";
-import { addDays, format, startOfDay } from "date-fns";
+import { addDays, format, parseISO, startOfDay } from "date-fns";
+import { useGroceryView } from "./useGroceryView";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -26,35 +27,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptics } from "@/lib/native";
-import { cleanIngredientName, detectPurchaseUnit, formatAmount, ingredientNote, parseAmount, resolveIngredients } from "@/lib/ingredient-match";
-
-interface GroceryItem {
-  /**
-   * Canonical dedup key — the cleaned, singular food name, identical to the key
-   * the iOS/Android apps use. Everything persisted (ticks, removals, category
-   * overrides) is keyed on THIS, not on the display name: the display name keeps
-   * the plural the recipe used ("Bagels"), so keying on it wrote `bagels` where
-   * the apps looked for `bagel` and neither side saw the other's changes.
-   */
-  key: string;
-  name: string;
-  quantity: string;
-  unit: string;
-  category: string;
-  recipes: string[];
-  inInventory: boolean;
-  /** Prep detail from the recipe ("grated", "cooked and crumbled"). */
-  note: string;
-  /** ISO time of the newest meal-plan entry requiring this item; "" for manual rows. */
-  plannedAt: string;
-}
-
-/**
- * How long a tick on the shopping list stays meaningful. Long enough that a
- * trip survives a refresh or a phone-to-laptop switch, short enough that last
- * week's shop can't hide this week's ingredients.
- */
-const CHECK_TTL_DAYS = 7;
+import { cleanIngredientName } from "@/lib/ingredient-match";
+import { CHECK_TTL_DAYS, buildRecipeGroceryItems, combineGroceryItems, adjustGroceryItems, needsBuying, isGroceryChecked, isGroceryRemoved, latestByKey, wantedKeys, manualGroceryItem, type GroceryItem, type GroceryRangeId } from "../../../supabase/functions/_shared/live-grocery";
 
 /** Known aisles in store order, then any other heading alphabetically, then Other. */
 const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryItem[]][] => {
@@ -75,21 +49,21 @@ const orderGroups = (groups: Record<string, GroceryItem[]>): [string, GroceryIte
 };
 
 
+const EMPTY_CHECKED: { key: string; checkedAt: string }[] = [];
+
 const MainList = () => {
   const { user } = useAuth();
   const today = startOfDay(new Date());
 
   const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
-  // Removing a recipe-derived row hides it for THIS session only. It used to be
-  // written to grocery_deleted_keys, which suppressed that ingredient in every
-  // future list for every recipe — one click on "Ground Beef" meant no recipe
-  // could ever put beef on the list again. A planned meal must always be able
-  // to put its ingredients back on the list.
+  // Temporary optimistic hides while a persisted removal is being written.
+  // The timestamped removal in the database is the shared source of truth.
   const [sessionHidden, setSessionHidden] = useState<Set<string>>(new Set());
   // Inventory is advisory: an item the user has is shown under "Already in
   // Inventory" rather than dropped, and ticking it there forces it onto the buy
   // list at the full recipe amount without touching the inventory row.
-  const [wantAnyway, setWantAnyway] = useState<Set<string>>(new Set());
+  const { view, ready: viewReady, saving: viewSaving, error: viewError, save: saveView } = useGroceryView(user?.id);
+  const wantAnyway = wantedKeys(view);
   const [editingItem, setEditingItem] = useState<string | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [itemOverrides, setItemOverrides] = useState<Record<string, { quantity?: string; unit?: string; category?: string }>>({});
@@ -145,25 +119,8 @@ const MainList = () => {
     { id: "all", label: "All upcoming", days: null as number | null },
     { id: "custom", label: "Custom range…", days: null as number | null },
   ];
-  const [rangeId, setRangeId] = useState<string>(() => {
-    try {
-      return localStorage.getItem("grocery-range") ?? "all";
-    } catch {
-      return "all";
-    }
-  });
-  // A custom range can start on a day other than today — shopping on Saturday
-  // for next week's plan is the obvious case — so it carries its own start.
-  const [customRange, setCustomRange] = useState<DateRange | undefined>(() => {
-    try {
-      const stored = localStorage.getItem("grocery-range-custom");
-      if (!stored) return undefined;
-      const { from, to } = JSON.parse(stored) as { from?: string; to?: string };
-      return { from: from ? new Date(from) : undefined, to: to ? new Date(to) : undefined };
-    } catch {
-      return undefined;
-    }
-  });
+  const rangeId = view.range_id;
+  const customRange: DateRange | undefined = view.from ? { from: parseISO(view.from), to: view.to ? parseISO(view.to) : undefined } : undefined;
   const [customOpen, setCustomOpen] = useState(false);
 
   const range = RANGES.find(r => r.id === rangeId) ?? RANGES[3];
@@ -180,31 +137,23 @@ const MainList = () => {
   const queryEnd = rangeEnd ? format(rangeEnd, "yyyy-MM-dd") : null;
 
   const setRange = (id: string) => {
-    setRangeId(id);
-    try { localStorage.setItem("grocery-range", id); } catch { /* private mode */ }
     if (id === "custom") setCustomOpen(true);
+    saveView({ ...view, range_id: id as GroceryRangeId });
   };
 
   const applyCustomRange = (next: DateRange | undefined) => {
-    setCustomRange(next);
-    try {
-      localStorage.setItem(
-        "grocery-range-custom",
-        JSON.stringify({ from: next?.from?.toISOString(), to: next?.to?.toISOString() }),
-      );
-    } catch { /* private mode */ }
-    // Close once both ends are chosen, so picking a start doesn't dismiss it.
+    saveView({ ...view, range_id: "custom", from: next?.from ? format(next.from, "yyyy-MM-dd") : null, to: next?.to ? format(next.to, "yyyy-MM-dd") : null });
     if (next?.from && next?.to) setCustomOpen(false);
   };
 
   // Fetch meal plans in range, with recipe details, in a single joined query.
   const { data: mealPlans = [] } = useQuery({
-    queryKey: ["grocery-meal-plans", queryStart, queryEnd],
+    queryKey: ["grocery-meal-plans", user?.id, queryStart, queryEnd],
     queryFn: async () => {
       let q = supabase
         .from("meal_plans")
         .select("*, recipe:recipes(id, title, ingredients)")
-        .gte("date", queryStart);
+        .gte("date", queryStart).order("date").order("id");
       if (queryEnd) q = q.lte("date", queryEnd);
       const { data, error } = await q;
       if (error) throw error;
@@ -215,11 +164,11 @@ const MainList = () => {
 
   // Fetch inventory
   const { data: inventory = [] } = useQuery({
-    queryKey: ["grocery-inventory"],
+    queryKey: ["grocery-inventory", user?.id],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inventory_items")
-        .select("id, name, quantity, unit");
+        .select("id, name, quantity, unit").order("id");
       if (error) throw error;
       return data;
     },
@@ -228,7 +177,7 @@ const MainList = () => {
 
   // "Need it" used to delete the covering inventory row to force an ingredient
   // onto the buy list — destructive, and wrong now that inventory is advisory.
-  // It is handled in the UI by `wantAnyway`, which touches no data.
+  // The account preference `wanted` records the user's override without touching inventory.
 
   // Build grocery list.
   //
@@ -238,74 +187,7 @@ const MainList = () => {
   // item's name, which is what "Already in Inventory" renders — previously it
   // showed the raw line verbatim. See src/lib/ingredient-match.ts.
   const groceryItems = useMemo(() => {
-    const contributors: { raw: string; recipeTitle: string; quantity: string; unit: string; plannedAt: string }[] = [];
-
-    mealPlans.forEach(mp => {
-      const recipe = mp.recipe;
-      if (!recipe?.ingredients || !Array.isArray(recipe.ingredients)) return;
-
-      recipe.ingredients.forEach((ing: any) => {
-        const raw = (typeof ing === "string" ? ing : ing.name || "").trim();
-        if (!raw) return;
-        contributors.push({
-          raw,
-          plannedAt: String(mp.created_at ?? ""),
-          recipeTitle: recipe.title,
-          quantity: typeof ing === "object" ? String(ing.quantity ?? ing.amount ?? "") : "",
-          // Fall back to the unit you'd buy in ("1 head of cabbage") when the
-          // recipe gave none, so the row says how much to pick up.
-          unit:
-            (typeof ing === "object" ? String(ing.unit ?? "") : "") ||
-            detectPurchaseUnit(raw),
-        });
-      });
-    });
-
-    const resolved = resolveIngredients(contributors.map(c => c.raw), inventory as { id: string; name: string }[]);
-
-    return resolved.map<GroceryItem>(entry => {
-      const mine = contributors.filter(c => entry.sources.includes(c.raw));
-
-      // Total per unit, never across units. Meatloaf asks for Worcestershire
-      // twice — 1 tsp and 1 Tbsp — which used to be added together and labelled
-      // with whichever unit happened to come first ("2 tsp").
-      const byUnit = new Map<string, number>();
-      mine.forEach(c => {
-        const n = parseAmount(c.quantity);
-        if (n === null) return;
-        const u = c.unit.trim();
-        byUnit.set(u, (byUnit.get(u) ?? 0) + n);
-      });
-      const measured = Array.from(byUnit.entries());
-      // One unit renders as a plain quantity; mixed units keep their own totals
-      // ("1 tsp + 1 Tbsp") rather than being silently combined.
-      const quantityText =
-        measured.length === 1
-          ? formatAmount(measured[0][1])
-          : measured.map(([u, n]) => `${formatAmount(n)}${u ? ` ${u}` : ""}`).join(" + ");
-      const unitText = measured.length === 1 ? measured[0][0] : "";
-
-      // Keep the prep wording the recipe used, without letting it into the name.
-      const notes = Array.from(
-        new Set(mine.map(c => ingredientNote(c.raw)).filter(Boolean))
-      );
-
-      // The newest meal-plan entry needing this item. A tick made before this
-      // was about a different shopping list and must not suppress the item now.
-      const plannedAt = mine.map(c => c.plannedAt).filter(Boolean).sort().pop() ?? "";
-
-      return {
-        key: entry.key,
-        name: entry.displayName,
-        plannedAt,
-        note: notes.join("; "),
-        quantity: measured.length > 0 ? quantityText : "",
-        unit: unitText,
-        category: "Other",
-        recipes: Array.from(new Set(mine.map(c => c.recipeTitle))),
-        inInventory: entry.inInventory,
-      };
-    });
+    return buildRecipeGroceryItems(mealPlans, inventory);
   }, [mealPlans, inventory]);
 
   // Fetch manually added grocery items from database
@@ -315,17 +197,9 @@ const MainList = () => {
       const { data, error } = await supabase
         .from("grocery_items")
         .select("*")
-        .eq("is_checked", false);
+        .eq("is_checked", false).order("id");
       if (error) throw error;
-      return (data || []).map((item: any) => ({
-        name: item.name,
-        quantity: item.quantity || "1",
-        unit: item.unit || "",
-        category: item.category || "Other",
-        recipes: ["Manual"] as string[],
-        inInventory: false,
-        dbId: item.id,
-      }));
+      return (data || []).map(manualGroceryItem);
     },
     enabled: !!user,
   });
@@ -338,15 +212,7 @@ const MainList = () => {
         .select("*")
         .eq("is_checked", true);
       if (error) throw error;
-      return (data || []).map((item: any) => ({
-        name: item.name,
-        quantity: item.quantity || "1",
-        unit: item.unit || "",
-        category: item.category || "Other",
-        recipes: ["Manual"] as string[],
-        inInventory: false,
-        dbId: item.id,
-      }));
+      return (data || []).map(manualGroceryItem);
     },
     enabled: !!user,
   });
@@ -380,8 +246,8 @@ const MainList = () => {
   });
 
   // Persisted checked keys for recipe-derived items (so checks survive logout / refresh)
-  const { data: dbCheckedKeys = [] } = useQuery({
-    queryKey: ["grocery-checked-keys"],
+  const { data: dbCheckedKeys = EMPTY_CHECKED } = useQuery({
+    queryKey: ["grocery-checked-keys", user?.id],
     queryFn: async () => {
       // Only recent checks count. These persist so a shopping trip survives a
       // refresh, but they were never cleared, so a tick from a previous trip
@@ -406,7 +272,7 @@ const MainList = () => {
   // They are NOT a permanent blocklist: the same recency rule as ticks applies,
   // so planning a new meal brings the ingredient back.
   const { data: dbRemovedKeys = [] } = useQuery({
-    queryKey: ["grocery-deleted-keys"],
+    queryKey: ["grocery-deleted-keys", user?.id],
     queryFn: async () => {
       const cutoff = new Date(Date.now() - CHECK_TTL_DAYS * 86400_000).toISOString();
       const { data, error } = await supabase
@@ -419,46 +285,20 @@ const MainList = () => {
     enabled: !!user,
   });
 
-  const removedAtByKey = useMemo(() => {
-    const m = new Map<string, string>();
-    dbRemovedKeys.forEach(r => {
-      const prev = m.get(r.key);
-      if (!prev || r.removedAt > prev) m.set(r.key, r.removedAt);
-    });
-    return m;
-  }, [dbRemovedKeys]);
+  const removedAtByKey = useMemo(() => latestByKey(dbRemovedKeys.map(r => ({ key: r.key, at: r.removedAt }))), [dbRemovedKeys]);
+  const isDeleted = (key: string, plannedAt = "") => isGroceryRemoved(key, plannedAt, removedAtByKey, sessionHidden);
 
-  /** Hidden if removed on this device, or removed since the meal was planned. */
-  const isDeleted = (key: string, plannedAt = "") => {
-    if (sessionHidden.has(key)) return true;
-    const removedAt = removedAtByKey.get(key);
-    if (!removedAt) return false;
-    return !plannedAt || removedAt >= plannedAt;
-  };
-
-  // Seed local Set from DB whenever it changes (merge, don't overwrite optimistic toggles)
+  // Replace (not merge) when the database refetches so unchecks on other devices are visible.
   useEffect(() => {
-    if (!dbCheckedKeys.length) return;
-    setCheckedItems(prev => {
-      const next = new Set(prev);
-      dbCheckedKeys.forEach(r => next.add(r.key));
-      return next;
-    });
+    setCheckedItems(new Set(dbCheckedKeys.map(r => r.key)));
   }, [dbCheckedKeys]);
 
   const persistCheckKey = async (key: string, checked: boolean) => {
     if (!user) return;
-    if (checked) {
-      await supabase
-        .from("grocery_checked_keys")
-        .upsert({ user_id: user.id, item_key: key }, { onConflict: "user_id,item_key" });
-    } else {
-      await supabase
-        .from("grocery_checked_keys")
-        .delete()
-        .eq("user_id", user.id)
-        .eq("item_key", key);
-    }
+    const { error } = checked
+      ? await supabase.from("grocery_checked_keys").upsert({ user_id: user.id, item_key: key }, { onConflict: "user_id,item_key" })
+      : await supabase.from("grocery_checked_keys").delete().eq("user_id", user.id).eq("item_key", key);
+    if (error) throw error;
   };
 
   const checkManualItemMutation = useMutation({
@@ -521,38 +361,7 @@ const MainList = () => {
 
   // Combine recipe-derived items with manually added items, excluding anything the user deleted
   const allGroceryItems = useMemo(() => {
-    const combined = groceryItems.filter(i => !isDeleted(i.key, i.plannedAt)).map(i => ({ ...i, recipes: [...i.recipes] }));
-    dbManualItems
-      // A hand-added row is never hidden by a stored removal: removing one deletes
-      // the row itself, so a surviving manual row is one the user wants. Applying
-      // removals here made "Add Butter" silently vanish after butter had been
-      // removed from a recipe list earlier in the week.
-      .filter(m => !sessionHidden.has(cleanIngredientName(m.name) || normalizeKey(m.name)))
-      .forEach(manual => {
-        const key = cleanIngredientName(manual.name) || normalizeKey(manual.name);
-        const existing = combined.find(i => i.key === key);
-        if (existing) {
-          if (manual.category !== "Other") existing.category = manual.category;
-          const mNum = parseFloat(manual.quantity);
-          const eNum = parseFloat(existing.quantity);
-          if (!isNaN(mNum) && mNum > 0) {
-            existing.quantity = !isNaN(eNum) ? String(eNum + mNum) : String(mNum);
-          }
-          if (!existing.recipes.includes("Manual")) existing.recipes.push("Manual");
-        } else {
-          // Manually added rows carry no recipe prep note.
-          combined.push({
-            ...manual,
-            key: cleanIngredientName(manual.name) || normalizeKey(manual.name),
-            note: "",
-            plannedAt: "",
-          });
-        }
-      });
-    return combined.sort((a, b) => {
-      if (a.inInventory !== b.inInventory) return a.inInventory ? 1 : -1;
-      return a.name.localeCompare(b.name);
-    });
+    return combineGroceryItems(groceryItems, dbManualItems, removedAtByKey, sessionHidden);
   }, [groceryItems, dbManualItems, sessionHidden, removedAtByKey]);
 
   const addManualItem = () => {
@@ -572,42 +381,32 @@ const MainList = () => {
     setShowAddForm(false);
   };
 
-  // Remove a row from the list.
-  //
-  // A manual row is genuinely the user's own, so it is deleted from
-  // grocery_items and stays gone. A recipe-derived row is only hidden for this
-  // session — it belongs to a planned meal, so the next time that meal is
-  // planned the ingredient must come back. Nothing is written to a blocklist.
+  // Persist both parts of a combined recipe/manual row. A future meal plan
+  // after the removal timestamp can request the recipe ingredient again.
   const softDeleteItem = useMutation({
     mutationFn: async (item: GroceryItem) => {
       if (!user) return;
-      const key = item.key;
-      // Drop any stored check so the row doesn't return pre-ticked.
-      await supabase
-        .from("grocery_checked_keys")
-        .delete()
-        .eq("user_id", user.id)
-        .eq("item_key", key);
-      if (item.recipes.includes("Manual")) {
-        await supabase
-          .from("grocery_items")
-          .delete()
-          .eq("user_id", user.id)
-          .ilike("name", item.name);
-      } else {
-        // Recorded so the other devices agree, and stamped so a future meal plan
-        // overrides it. deleted_at defaults to now().
-        await supabase.from("grocery_deleted_keys").upsert(
-          { user_id: user.id, item_key: key, display_name: item.name, source: "recipe" },
+      const { error: checkError } = await supabase.from("grocery_checked_keys").delete().eq("user_id", user.id).eq("item_key", item.key);
+      if (checkError) throw checkError;
+      if (groceryItems.some(i => i.key === item.key)) {
+        const { error } = await supabase.from("grocery_deleted_keys").upsert(
+          { user_id: user.id, item_key: item.key, display_name: item.name, source: "recipe" },
           { onConflict: "user_id,item_key" },
         );
+        if (error) throw error;
+      }
+      if (item.recipes.includes("Manual")) {
+        const ids = [...dbManualItems, ...dbCheckedManualItems].filter(row => foodKey(row.name) === item.key).map(row => row.dbId).filter(Boolean);
+        if (ids.length) {
+          const { error } = await supabase.from("grocery_items").delete().eq("user_id", user.id).in("id", ids);
+          if (error) throw error;
+        }
       }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["grocery-deleted-keys"] });
-      queryClient.invalidateQueries({ queryKey: ["manual-grocery-items"] });
-      queryClient.invalidateQueries({ queryKey: ["checked-grocery-items"] });
-      queryClient.invalidateQueries({ queryKey: ["grocery-checked-keys"] });
+    onError: () => toast({ title: "Couldn't remove grocery item", description: "Please try again.", variant: "destructive" }),
+    onSettled: async (_data, _error, item) => {
+      await Promise.all(["grocery-deleted-keys", "manual-grocery-items", "checked-grocery-items", "grocery-checked-keys"].map(key => queryClient.invalidateQueries({ queryKey: [key] })));
+      setSessionHidden(prev => { const next = new Set(prev); next.delete(item.key); return next; });
     },
   });
 
@@ -616,7 +415,7 @@ const MainList = () => {
   const resetList = () => {
     haptics.light();
     setSessionHidden(new Set());
-    setWantAnyway(new Set());
+    saveView({ ...view, wanted: [] });
     if (user) {
       void supabase
         .from("grocery_deleted_keys")
@@ -638,18 +437,6 @@ const MainList = () => {
     });
   };
 
-
-  const applyOverrides = (items: GroceryItem[]) =>
-    items.map(item => {
-      const o = itemOverrides[item.key] ?? itemOverrides[item.name.toLowerCase()];
-      if (!o) return item;
-      return {
-        ...item,
-        quantity: o.quantity ?? item.quantity,
-        unit: o.unit ?? item.unit,
-        category: o.category ?? item.category,
-      };
-    });
 
   const updateOverride = (key: string, field: "quantity" | "unit" | "category", value: string) => {
     setItemOverrides(prev => {
@@ -676,9 +463,7 @@ const MainList = () => {
 
   // Apply overrides then group by store category in aisle order
   const aisles = useCategories(allGroceryItems);
-  const adjustedItems = useMemo(() => applyOverrides(allGroceryItems.map(item => ({
-    ...item, category: resolveAisle(item.name, item.category, aisles[item.key]?.aisle),
-  }))), [allGroceryItems, itemOverrides, aisles]);
+  const adjustedItems = useMemo(() => adjustGroceryItems(allGroceryItems, itemOverrides, aisles), [allGroceryItems, itemOverrides, aisles]);
 
   const groupedItems = useMemo(() => {
     const groups: Record<string, GroceryItem[]> = Object.create(null);
@@ -715,41 +500,22 @@ const MainList = () => {
       checkManualItemMutation.mutate({ name, checked: willBeChecked });
     }
     if (fromPlan) {
-      void persistCheckKey(name, willBeChecked).then(() => {
-        queryClient.invalidateQueries({ queryKey: ["grocery-checked-keys"] });
-      });
+      void persistCheckKey(name, willBeChecked).catch(() => {
+        toast({ title: "Could not update groceries", variant: "destructive" });
+        setCheckedItems(prev => { const next = new Set(prev); if (willBeChecked) next.delete(name); else next.add(name); return next; });
+      }).finally(() => queryClient.invalidateQueries({ queryKey: ["grocery-checked-keys"] }));
     }
   };
 
   // When each key was last ticked, so a tick can be compared against the plan
   // that needs it.
-  const checkedAtByKey = useMemo(() => {
-    const m = new Map<string, string>();
-    dbCheckedKeys.forEach(r => {
-      const prev = m.get(r.key);
-      if (!prev || r.checkedAt > prev) m.set(r.key, r.checkedAt);
-    });
-    return m;
-  }, [dbCheckedKeys]);
-
-  /**
-   * A tick means "I bought this for the list I was looking at". If a recipe was
-   * planned AFTER the tick, this is a different list and the item is needed
-   * again — otherwise last night's shop quietly hides tonight's ingredients.
-   * A tick the user just made has no stored timestamp yet and always counts.
-   */
-  const isChecked = (i: GroceryItem) => {
-    const key = i.key;
-    if (!checkedItems.has(key)) return false;
-    const checkedAt = checkedAtByKey.get(key);
-    if (!checkedAt || !i.plannedAt) return true;
-    return checkedAt >= i.plannedAt;
-  };
+  const checkedAtByKey = useMemo(() => latestByKey(dbCheckedKeys.map(r => ({ key: r.key, at: r.checkedAt }))), [dbCheckedKeys]);
+  const isChecked = (i: GroceryItem) => checkedItems.has(i.key) && isGroceryChecked(i, checkedAtByKey.has(i.key) ? checkedAtByKey : new Map([[i.key, ""]]));
 
   // An owned item the user has explicitly asked for moves onto the buy list at
   // the full recipe amount — we never subtract what's in the pantry.
   const wanted = (i: GroceryItem) => wantAnyway.has(i.key);
-  const needToBuy = adjustedItems.filter(i => (!i.inInventory || wanted(i)) && !isChecked(i));
+  const needToBuy = adjustedItems.filter(i => needsBuying(i, isChecked(i), wantAnyway));
   const alreadyHave = adjustedItems.filter(i => i.inInventory && !wanted(i));
   const allCheckedItems = [
     ...adjustedItems.filter(i => (!i.inInventory || wanted(i)) && isChecked(i)),
@@ -968,11 +734,13 @@ const MainList = () => {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h2 className="text-2xl font-bold text-foreground">Grocery List</h2>
+            {viewError && <p className="text-sm text-destructive">Could not load grocery list settings. Refresh before shopping.</p>}
+            {viewSaving && <p className="text-xs text-muted-foreground">Saving list settings…</p>}
             <p className="text-sm text-muted-foreground mt-1">
               {totalToBuy} to buy · From your meal plan and added items
             </p>
             <div className="flex items-center gap-2 mt-3">
-              <Select value={rangeId} onValueChange={setRange}>
+              <Select value={rangeId} onValueChange={setRange} disabled={!viewReady}>
                 <SelectTrigger className="h-8 w-[160px] text-sm">
                   <SelectValue />
                 </SelectTrigger>
@@ -996,6 +764,7 @@ const MainList = () => {
                       mode="range"
                       selected={customRange}
                       onSelect={applyCustomRange}
+                      disabled={!viewReady}
                       numberOfMonths={1}
                       defaultMonth={customRange?.from ?? today}
                       className={cn("p-0 pointer-events-auto")}
@@ -1040,6 +809,7 @@ const MainList = () => {
             {(sessionHidden.size > 0 || wantAnyway.size > 0 || removedItems.length > 0) && (
               <Button
                 onClick={resetList}
+                disabled={!viewReady}
                 size="sm"
                 variant="outline"
                 title="Bring back everything you removed from this list"
@@ -1047,7 +817,7 @@ const MainList = () => {
                 <Undo2 className="mr-2 h-4 w-4" /> Reset list
               </Button>
             )}
-            <Button onClick={() => setShopOpen(true)} size="sm" disabled={needToBuy.length === 0} title="Send this list to your store or let Claude fill your cart">
+            <Button onClick={() => setShopOpen(true)} size="sm" disabled={!viewReady || (isCustom && !view.from) || needToBuy.length === 0} title="Send this list to your store or let Claude fill your cart">
               <ShoppingCart className="mr-2 h-4 w-4" /> Shop my list
             </Button>
             <Button onClick={handlePrint} size="sm" variant="outline" disabled={needToBuy.length === 0}>
@@ -1197,7 +967,7 @@ const MainList = () => {
             {groupedItems.map(([category, items]) => {
               // Ticks are stored by canonical key ("chive"), not display name ("Chives"): filter by
               // the same isChecked() the checked section uses, or plural items never leave To buy.
-              const toBuyItems = items.filter(i => (!i.inInventory || wanted(i)) && !isChecked(i));
+              const toBuyItems = items.filter(i => needsBuying(i, isChecked(i), wantAnyway));
               if (toBuyItems.length === 0) return null;
 
               return (
@@ -1375,9 +1145,10 @@ const MainList = () => {
                             size="sm"
                             variant="outline"
                             className="h-6 px-2 text-[11px] flex-shrink-0"
+                            disabled={!viewReady}
                             onClick={() => {
                               haptics.light();
-                              setWantAnyway(prev => new Set(prev).add(item.key));
+                              saveView({ ...view, wanted: [...view.wanted.filter(r => r.key !== item.key), { key: item.key, at: new Date().toISOString() }] });
                               toast({ title: "Added to your list" });
                             }}
                           >

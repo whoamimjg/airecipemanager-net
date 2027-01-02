@@ -751,6 +751,7 @@ export type Database = {
           display_name: string | null
           email: string | null
           grocery_goal: string | null
+          grocery_view: Json | null
           household_size: number | null
           id: string
           lunch_time: string | null
@@ -772,6 +773,7 @@ export type Database = {
           display_name?: string | null
           email?: string | null
           grocery_goal?: string | null
+          grocery_view?: Json | null
           household_size?: number | null
           id?: string
           lunch_time?: string | null
@@ -793,6 +795,7 @@ export type Database = {
           display_name?: string | null
           email?: string | null
           grocery_goal?: string | null
+          grocery_view?: Json | null
           household_size?: number | null
           id?: string
           lunch_time?: string | null

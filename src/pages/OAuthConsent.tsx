@@ -156,7 +156,7 @@ const OAuthConsent = () => {
           <ul className="space-y-2 text-muted-foreground">
             <li className="flex gap-2">
               <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-              Read the grocery list you saved with “Shop my list”, your preferred store, ZIP code and diet
+              Read your current grocery list, your preferred store, ZIP code and diet
               restrictions.
             </li>
             <li className="flex gap-2">

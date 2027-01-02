@@ -3,6 +3,7 @@
 // script through a shopping run one item at a time.
 import { ASSIST_URL, AUTHORIZE_URL, MCP_URL, OAUTH_CLIENT_ID, TOKEN_URL, USERINFO_URL } from "./shared/config";
 import { pickLocally, searchQuery } from "./shared/match";
+import { requirePreparedList, validateLiveList } from "./shared/live-list";
 import { builtinAdapterFor, fillUrl } from "./shared/stores";
 import type {
   Adapter, AddResult, AuthState, Candidate, CartInfo, CollectResult, ContentRequest, ItemResult, ListItem, PageOutline,
@@ -75,11 +76,13 @@ async function signIn(): Promise<AuthState> {
     tokens.email = info?.email ?? null;
   } catch { /* email is cosmetic */ }
   await saveTokens(tokens);
+  cachedList = null;
   broadcast({ type: "auth", auth: { signedIn: true, email: tokens.email } });
   return { signedIn: true, email: tokens.email };
 }
 
 async function signOut(): Promise<AuthState> {
+  stopRequested = true;
   await saveTokens(null);
   cachedList = null;
   state = freshState();
@@ -119,7 +122,7 @@ let rpcId = 0;
 async function mcpCall<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   const token = await accessToken();
   const res = await fetch(MCP_URL, {
-    method: "POST",
+    method: "POST", cache: "no-store",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
   });
@@ -129,7 +132,7 @@ async function mcpCall<T = unknown>(name: string, args: Record<string, unknown> 
     throw new Error("Your sign-in expired; sign in again");
   }
   const body = await res.json();
-  if (body.error) throw new Error(body.error.message || "MCP error");
+  if (!res.ok || body.error) throw new Error(body.error?.message || `MCP request failed (${res.status})`);
   const content = body.result?.content?.[0]?.text;
   if (body.result?.isError) throw new Error(content || "MCP tool failed");
   try { return JSON.parse(content) as T; } catch { return content as T; }
@@ -165,13 +168,30 @@ function update(patch: Partial<RunState>) {
   broadcast({ type: "state", state });
 }
 
-const flatten = (list: ShoppingList): ListItem[] => Object.values(list.items_by_aisle ?? {}).flat();
+const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-async function loadList(): Promise<ShoppingList | { saved_list: null; message: string }> {
-  const data = await mcpCall<ShoppingList | { saved_list: null; message: string }>("get_shopping_list");
-  cachedList = "list_id" in data ? data : null;
-  broadcast({ type: "list", list: cachedList, message: "message" in data ? data.message : null });
-  return data;
+async function fetchLiveList(prepareRun = false, expectedRevision?: string): Promise<ShoppingList> {
+  return validateLiveList(await mcpCall("get_shopping_list", {
+    prepare_run: prepareRun, timezone: timezone(), ...(expectedRevision ? { expected_revision: expectedRevision } : {}),
+  }));
+}
+
+function showList(list: ShoppingList | null, message: string | null = null) {
+  cachedList = list;
+  broadcast({ type: "list", list, message });
+}
+
+async function loadList(): Promise<ShoppingList> {
+  // Do not replace a run's preview while the worker is shopping or preparing.
+  if (state.phase === "running" || state.phase === "preparing") throw new Error("A shopping run is in progress");
+  try {
+    const data = await fetchLiveList();
+    showList(data);
+    return data;
+  } catch (err) {
+    showList(null, "Couldn't refresh your live grocery list. Shopping is disabled until it can be verified.");
+    throw err;
+  }
 }
 
 // ---------- tab + content script plumbing ----------
@@ -248,20 +268,36 @@ async function collectSettled(tabId: number, maxMs = 12_000): Promise<CollectRes
 
 // ---------- the run ----------
 
-async function startRun(storeUrl: string, useAi: boolean): Promise<RunState> {
+async function startRun(storeUrl: string, useAi: boolean, expectedRevision: string): Promise<RunState> {
   if (state.phase === "running" || state.phase === "preparing") throw new Error("A run is already going");
-  if (!cachedList) await loadList();
-  if (!cachedList) throw new Error("No saved list. Open airecipemanager.com → Grocery List → Shop my list first.");
-  const list = cachedList;
-  const items = flatten(list);
+  if (!expectedRevision) throw new Error("Refresh and review the live grocery list first.");
+  if (!state.reported && state.results.some(r => r.status === "added" || r.status === "substituted")) {
+    throw new Error("Review the cart and send the previous run's report before starting again to avoid duplicate items.");
+  }
   stopRequested = false;
-  state = { ...freshState(), phase: "preparing", listId: list.list_id, store: list.store, storeUrl, items, startedAt: Date.now(), message: "Opening the store…" };
+  // Lock before the first await; no store tab is touched until the server has
+  // rebuilt the live list and verified the exact preview the user reviewed.
+  state = { ...freshState(), phase: "preparing", message: "Checking your live grocery list…" };
   broadcast({ type: "state", state });
-
-  runLoop(list, items, storeUrl, useAi).catch((err) => {
-    update({ phase: "stopped", message: `Stopped: ${String((err as Error)?.message ?? err)}` });
-  });
-  return state;
+  let list: ShoppingList | undefined;
+  try {
+    list = await fetchLiveList(true, expectedRevision);
+    showList(list);
+    const items = requirePreparedList(list, expectedRevision);
+    if (stopRequested) throw new Error("Shopping stopped before opening the store.");
+    state = { ...freshState(), phase: "preparing", listId: list.list_id, store: list.store, storeUrl, items, startedAt: Date.now(), message: "Opening the store…" };
+    broadcast({ type: "state", state });
+    runLoop(list, items, storeUrl, useAi).catch((err) => {
+      update({ phase: "stopped", currentKey: null, message: `Stopped: ${String((err as Error)?.message ?? err)}` });
+    });
+    return state;
+  } catch (err) {
+    // A changed/empty response is still a valid new preview. An unreachable or
+    // legacy backend is not: never keep a usable stale list after such a failure.
+    if (!list) showList(null, "Live list unavailable. Refresh before shopping.");
+    update({ phase: "stopped", message: String((err as Error)?.message ?? err) });
+    throw err;
+  }
 }
 
 async function runLoop(list: ShoppingList, items: ListItem[], storeUrl: string, useAi: boolean) {
@@ -355,7 +391,20 @@ async function runLoop(list: ShoppingList, items: ListItem[], storeUrl: string, 
         if (!chosen) {
           result = { ...result, status: "not_found", note: reason || `no close match among ${collected.candidates.length} results`, chosenBy };
         } else {
-          // 5. Add to cart.
+          // 5. Revalidate before each cart mutation. A run may take minutes;
+          // never add a line that was removed/changed while searching.
+          try {
+            if (stopRequested) throw new Error("Shopping stopped.");
+            const current = await fetchLiveList().catch(err => { showList(null, "Live list unavailable. Refresh before shopping."); throw err; });
+            if (current.revision !== list.revision) {
+              showList(current);
+              throw new Error("The live grocery list changed while shopping.");
+            }
+            if (stopRequested) throw new Error("Shopping stopped.");
+          } catch (err) {
+            update({ phase: "stopped", currentKey: null, results: [...results], message: `${String((err as Error)?.message ?? err)} Review the cart and report items already added before starting again.` });
+            return;
+          }
           update({ message: `Adding ${chosen.name}…` });
           const added = await send<AddResult>(tabId, { type: "add", index: chosen.index });
           if (!added.clicked) {
@@ -409,8 +458,8 @@ async function sendReport(): Promise<void> {
   const status = inCart === 0 ? "failed" : inCart + 0 >= total && missing === 0 && state.results.length === total ? "in_cart" : "partial";
   const host = state.storeUrl ? new URL(state.storeUrl).hostname.replace(/^www\./, "") : state.store;
   const summary = `${inCart} of ${total} items in the cart at ${host}` + (missing ? `, ${missing} not found` : "") + (state.results.length < total ? `, ${total - state.results.length} not attempted` : "") + ".";
-  await mcpCall("report_shopping_result", {
-    list_id: state.listId,
+  const report = await mcpCall<{ not_ticked_changed?: number }>("report_shopping_result", {
+    list_id: state.listId, timezone: timezone(),
     store: state.store && state.store !== "other" ? state.store : host,
     status,
     cart_url: state.cartUrl ?? undefined,
@@ -418,7 +467,9 @@ async function sendReport(): Promise<void> {
     summary,
     items: state.results.map((r) => ({ key: r.key, status: r.status, product: r.product, price: r.price, note: r.note })),
   });
-  update({ reported: true });
+  update({ reported: true, ...(report.not_ticked_changed ? { message: `${report.not_ticked_changed} cart item(s) changed or were removed from the live list; they were not ticked off. Review the cart.` } : {}) });
+  // The report ticks items off in the app. Show the remaining live list now.
+  await loadList().catch(() => {});
 }
 
 async function teachStore(storeUrl: string): Promise<{ host: string; matches: number }> {
@@ -441,7 +492,7 @@ chrome.runtime.onMessage.addListener((msg: PanelRequest, _sender, sendResponse) 
       case "sign-in": return signIn();
       case "sign-out": return signOut();
       case "load-list": return loadList();
-      case "start-run": return startRun(msg.storeUrl, msg.useAi);
+      case "start-run": return startRun(msg.storeUrl, msg.useAi, msg.expectedRevision);
       case "stop-run": stopRequested = true; update({ message: "Stopping after the current item…" }); return state;
       case "send-report": await sendReport(); return state;
       case "teach-store": return teachStore(msg.storeUrl);

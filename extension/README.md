@@ -9,8 +9,14 @@ passwords or payment details, never solves bot checks, and never removes anythin
 1. **Sign-in** is OAuth 2.1 + PKCE against Supabase Auth's OAuth server (public client, no secret),
    through `chrome.identity.launchWebAuthFlow`. The user approves on airecipemanager.com/oauth/consent.
 2. **The list** comes from the MCP server (`functions/v1/mcp`) over plain JSON-RPC
-   (`tools/call get_shopping_list`). The run ends with `report_shopping_result`, which ticks the
-   added items off the user's list. Same data path as Claude and the MCP skill.
+   (`tools/call get_shopping_list`). The panel loads a read-only live preview on opening, focus and
+   periodic refresh. Start requests a fresh list with the preview revision, and refuses to shop if
+   anything changed or the API cannot verify the list. The worker rechecks the revision before
+   each cart addition. Only a prepared run creates a report record. `report_shopping_result`
+   ticks the added items off the list. Historical shopping snapshots are never used as input.
+   Date selection and temporary "Need it" overrides are stored on the account so the website and
+   Chrome agree; the default is all upcoming meals. Deploy the profile migration and MCP function
+   before releasing the extension update.
 3. **The store page** is handled by the content script `src/content/engine.ts`, injected on demand
    into the store tab (the extension asks for that origin's permission when Start is pressed):
    - **Built-in adapter** (`src/shared/stores.ts`): search/cart URL templates and, for the big
@@ -31,7 +37,7 @@ passwords or payment details, never solves bot checks, and never removes anythin
 5. **Adding** clicks the tile's add control and confirms by watching the cart badge, the button
    label, a quantity stepper, or an "added to cart" toast. Unconfirmed adds are reported as such.
 6. **Walls**: a press-and-hold / CAPTCHA page, or a "Sign in to add" store, stops the run with a
-   message; the user clears it and presses Continue. Checkout pages are never navigated to.
+   message; the user clears it, reports any prior additions, and starts on the remaining live list. Checkout pages are never navigated to.
 
 ## Backend pieces
 
